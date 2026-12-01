@@ -3,10 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>realX Studio • Photoreal Face & Body</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<title>realX • CPU/iGPU Photoreal Full-Body Live Swap</title>
 <style>
   :root {
     --bg-base: #0a0d14;
@@ -546,33 +543,47 @@
     color: #fff;
     transform: none;
   }
+  /* Clean Stage mode for OBS Window/Browser Capture -> Virtual Camera -> Zoom / Meet / Teams */
+  body.stage-only main { max-width: none; padding: 0; }
+  body.stage-only .studio-header,
+  body.stage-only .note,
+  body.stage-only .preset-strip,
+  body.stage-only .monitor-quickbar,
+  body.stage-only #hud,
+  body.stage-only .control-grid,
+  body.stage-only .diag-panel,
+  body.stage-only details.info-box,
+  body.stage-only #photoQuality,
+  body.stage-only #status,
+  body.stage-only #measure { display: none !important; }
+  body.stage-only #wrap { margin: 0; border-radius: 0; box-shadow: none; height: 100vh; }
+  body.stage-only #stage { height: 100vh; aspect-ratio: auto; }
 </style>
 </head>
 <body>
 <main>
   <header class="studio-header">
     <div class="brand-title">
-      <span class="brand-badge">realX 2.0</span>
-      <h1>Photoreal Live Studio</h1>
+      <span class="brand-badge">realX • No-GPU</span>
+      <h1>Photoreal Full-Body Live Swap Studio</h1>
     </div>
     <nav class="studio-nav">
-      <a class="nav-link" href="/">Control Room</a>
-      <a class="nav-link" href="/avatar">3D Avatar</a>
-      <a class="nav-link" href="https://github.com/xtruck/realX" target="_blank" rel="noopener">Docs & GitHub</a>
+      <a class="nav-link" href="/cloud" title="Connect to a rented NVIDIA H100 pod for 1080p/4K neural full-body streaming">☁️ Cloud H100 GPU</a>
+      <button id="stageOnlyBtn" class="nav-link" type="button" aria-pressed="false" title="Hide controls for OBS Virtual Camera / Zoom / Meet capture (Esc to return)">📡 Clean OBS Stage</button>
     </nav>
   </header>
 
   <p class="note">
-    <strong>Real-time Photo & Face Mesh Engine:</strong> Live webcam feed driving your chosen photo across 468 3D landmarks with dynamic relighting and mesh warping. All video stays local on your machine.
+    <strong>100% Local CPU + Integrated GPU Engine (No NVIDIA GPU required):</strong> Drives your consented photo(s) across 478 face/iris landmarks, 33 full-body pose joints, and 21-point hand/eating occlusion with directional room relighting and multi-angle whole-head blending. All camera pixels stay strictly on your machine.
   </p>
 
-  <!-- One-Click Smart Presets -->
+  <!-- One-Click Smart Presets (wired in facemesh.bundle.js under strict CSP) -->
   <div class="preset-strip" role="group" aria-label="Smart Presets">
-    <span class="preset-label">SMART PRESETS:</span>
-    <button type="button" class="preset-pill active" onclick="applyPreset('balanced')">⚖️ Balanced</button>
-    <button type="button" class="preset-pill" onclick="applyPreset('turbo')">⚡ Turbo 30 FPS</button>
-    <button type="button" class="preset-pill" onclick="applyPreset('photoreal')">🎨 Cinema Photoreal</button>
-    <button type="button" class="preset-pill" onclick="applyPreset('meeting')">💼 Clean Meeting</button>
+    <span class="preset-label">MODES:</span>
+    <button type="button" class="preset-pill" data-preset="fullbody">🔥 Full Body Photoreal</button>
+    <button type="button" class="preset-pill active" data-preset="balanced">⚖️ Face & Hair</button>
+    <button type="button" class="preset-pill" data-preset="turbo">⚡ Turbo 30+ FPS</button>
+    <button type="button" class="preset-pill" data-preset="meeting">💼 Clean Video Call</button>
   </div>
 
   <div id="wrap">
@@ -588,12 +599,12 @@
 
     <!-- Floating Monitor QuickBar -->
     <div class="monitor-quickbar" role="toolbar" aria-label="Quick Actions">
-      <button type="button" class="quick-btn" onclick="document.getElementById('photoBtn').click()" title="Choose Photo">📷 Photo</button>
-      <button type="button" class="quick-btn" onclick="document.getElementById('eyesBtn').click()" title="Toggle Live Eyes">👁️ Eyes</button>
-      <button type="button" class="quick-btn" onclick="document.getElementById('seamBtn').click()" title="Clean Edge Seams">✨ Clean</button>
-      <button type="button" class="quick-btn" onclick="document.getElementById('mirror').click()" title="Toggle Mirror View">🪞 Mirror</button>
-      <button type="button" class="quick-btn" onclick="applyPreset('turbo')" title="30+ FPS Mode">⚡ Turbo</button>
-      <button type="button" class="quick-btn" onclick="copyObsUrl()" title="Copy OBS Browser Source URL">📡 Copy OBS</button>
+      <button id="qbPhoto" type="button" class="quick-btn" title="Choose Photo">📷 Photo</button>
+      <button id="qbFullBody" type="button" class="quick-btn" title="Enable Full Body Photoreal">🔥 Full Body</button>
+      <button id="qbEyes" type="button" class="quick-btn" title="Toggle Live Eyes Cutout">👁️ Eyes</button>
+      <button id="qbMirror" type="button" class="quick-btn" title="Toggle Mirror View">🪞 Mirror</button>
+      <button id="qbTurbo" type="button" class="quick-btn" title="Low-CPU Turbo Mode">⚡ Turbo</button>
+      <button id="qbStage" type="button" class="quick-btn" title="Clean OBS Stage for Video Calls (Esc to return)">📡 OBS Stage</button>
     </div>
   </div>
 
@@ -663,7 +674,7 @@
 
       <div class="slider-group">
         <label>Hair reach <input id="hairReach" type="range" min="30" max="100" value="55" step="5"> <span id="hairReachValue">55%</span></label>
-        <label>Hair halo <input id="hairHalo" type="range" min="0" max="100" value="50" step="10"> <span id="hairHaloValue">50%</span></label>
+        <label>Hair halo <input id="hairHalo" type="range" min="0" max="100" value="0" step="10"> <span id="hairHaloValue">0%</span></label>
       </div>
     </div>
 
@@ -698,7 +709,7 @@
   </div>
 
   <!-- Debug & Mesh Visualization -->
-  <div class="panel-card" style="margin-bottom: 20px;">
+  <div class="panel-card diag-panel" style="margin-bottom: 20px;">
     <h3>🛠️ Diagnostic & Mesh Overlays</h3>
     <div class="btn-row">
       <button id="wire" type="button" aria-pressed="true">Mesh wireframe</button>
@@ -767,107 +778,5 @@
   </details>
 </main>
 <script src="/facemesh.bundle.js"></script>
-<script>
-  function applyPreset(mode) {
-    document.querySelectorAll('.preset-pill').forEach(p => p.classList.remove('active'));
-    event && event.target && event.target.classList.add('active');
-
-    const setVal = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.value = val;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    };
-    const setBtn = (id, active) => {
-      const el = document.getElementById(id);
-      if (el && (el.getAttribute('aria-pressed') === 'true') !== active) {
-        el.click();
-      }
-    };
-
-    if (mode === 'turbo') {
-      setVal('match', 80);
-      setVal('webcamLook', 0);
-      setVal('hold', 80);
-      setVal('mouthPatch', 50);
-      setBtn('smooth', true);
-      setBtn('seamBtn', false);
-      showToast('⚡ Turbo Mode: Throttled shaders for guaranteed 30+ FPS low latency.');
-    } else if (mode === 'photoreal') {
-      setVal('match', 100);
-      setVal('webcamLook', 60);
-      setVal('shape', 75);
-      setVal('hold', 100);
-      setVal('mouthPatch', 45);
-      setBtn('softBtn', true);
-      setBtn('smooth', true);
-      setBtn('keepFace', true);
-      showToast('🎨 Cinema Photoreal: Ambient relighting, webcam grain & shape alignment.');
-    } else if (mode === 'meeting') {
-      setVal('match', 100);
-      setVal('webcamLook', 30);
-      setVal('mouthPatch', 50);
-      setBtn('eyesBtn', true);
-      setBtn('seamBtn', true);
-      showToast('💼 Clean Meeting: Clean edges & natural live eyes enabled.');
-    } else if (mode === 'balanced') {
-      setVal('match', 100);
-      setVal('webcamLook', 60);
-      setVal('shape', 70);
-      setVal('hold', 100);
-      setVal('mouthPatch', 50);
-      showToast('⚖️ Balanced: Standard default profile.');
-    }
-  }
-
-  function showToast(msg) {
-    const t = document.getElementById('toast');
-    if (!t) return;
-    t.textContent = msg;
-    t.hidden = false;
-    clearTimeout(window._toastTimer);
-    window._toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
-  }
-
-  function copyObsUrl() {
-    const url = window.location.href;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(url).then(() => {
-        showToast('✅ OBS Browser Source URL copied to clipboard!');
-      }).catch(() => {
-        showToast('URL: ' + url);
-      });
-    } else {
-      showToast('URL: ' + url);
-    }
-  }
-
-  // Adaptive FPS Governor for CPU / Integrated GPU
-  (function initFpsGovernor() {
-    let lowFpsStreak = 0;
-    setInterval(() => {
-      const fpsEl = document.getElementById('fps');
-      if (!fpsEl) return;
-      const fps = parseFloat(fpsEl.textContent);
-      if (!isNaN(fps) && fps > 0) {
-        if (fps < 19) {
-          lowFpsStreak++;
-          if (lowFpsStreak >= 3) {
-            const lookEl = document.getElementById('webcamLook');
-            if (lookEl && parseInt(lookEl.value) > 20) {
-              lookEl.value = 10;
-              lookEl.dispatchEvent(new Event('input', { bubbles: true }));
-              showToast('⚡ Dynamic Governor: Auto-reduced shader overhead to stabilize FPS.');
-            }
-          }
-        } else {
-          lowFpsStreak = Math.max(0, lowFpsStreak - 1);
-        }
-      }
-    }, 2500);
-  })();
-</script>
 </body>
 </html>

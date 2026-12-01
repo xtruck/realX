@@ -14,12 +14,16 @@
 // Units are "image heights" (x is pixel / image height), like hairsim.js, with y down. MediaPipe pose landmarks are 33 points
 // {x, y, z, visibility}, normalised 0..1 on each axis; `aspect` turns x into image heights.
 
-export const POSE = { lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16, lHip: 23, rHip: 24 };
-export const BONES = ["torso", "lUpper", "lFore", "rUpper", "rFore"];
+export const POSE = {
+  lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16,
+  lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnkle: 27, rAnkle: 28,
+};
+export const BONES = ["torso", "lUpper", "lFore", "rUpper", "rFore", "lThigh", "lCalf", "rThigh", "rCalf"];
 const HIP_DROP = 1.7;          // the hips are this many shoulder widths below the shoulders when they are not in the picture
-const SIGMA = 0.45;            // a point is tied to a bone within about this many shoulder widths
+const SIGMA = 0.36;            // tighter anatomical binding so raising one arm does not distort the chest or opposite side
 const MAX_CELLS = 70;
 const MIN_SCALE = 0.4, MAX_SCALE = 2.5;
+const LIMB_REL_MIN = 0.65, LIMB_REL_MAX = 1.45;   // prevents foreshortened webcam arms/legs from collapsing or exploding sleeves
 
 /** The joints of a pose as [x, y] in image heights, or null for one that is not seen well enough. */
 export function jointsFromPose(landmarks, aspect, minVisibility = 0.5) {
@@ -33,7 +37,7 @@ export function jointsFromPose(landmarks, aspect, minVisibility = 0.5) {
   return j;
 }
 
-/** The five bones as [[x0, y0], [x1, y1]] or null, from joints. Needs both shoulders; the hips are estimated when not seen. */
+/** Up to nine full-body bones (torso, 4 arm segments, 4 leg segments) as [[x0, y0], [x1, y1]] or null, from joints. */
 export function boneSegments(j) {
   if (!j || !j.lSh || !j.rSh) return null;
   const mid = [(j.lSh[0] + j.rSh[0]) / 2, (j.lSh[1] + j.rSh[1]) / 2];
@@ -45,7 +49,13 @@ export function boneSegments(j) {
   const seg = (a, b) => (a && b ? [a, b] : null);
   return {
     width,
-    bones: { torso: [mid, hipMid], lUpper: seg(j.lSh, j.lEl), lFore: seg(j.lEl, j.lWr), rUpper: seg(j.rSh, j.rEl), rFore: seg(j.rEl, j.rWr) },
+    bones: {
+      torso: [mid, hipMid],
+      lUpper: seg(j.lSh, j.lEl), lFore: seg(j.lEl, j.lWr),
+      rUpper: seg(j.rSh, j.rEl), rFore: seg(j.rEl, j.rWr),
+      lThigh: seg(j.lHip, j.lKnee), lCalf: seg(j.lKnee, j.lAnkle),
+      rThigh: seg(j.rHip, j.rKnee), rCalf: seg(j.rKnee, j.rAnkle),
+    },
   };
 }
 
@@ -83,22 +93,70 @@ export class BodyPuppet {
     this.anchorLive = Float32Array.from(this.anchors);     // where each point's nearest spot on its main bone is now (for the cover)
     this.haloPos = Float32Array.from(this.rest);
     this.liveWidth = this.shoulderWidth;                    // the live shoulder width, in the same units
-    this.torsoOnly = false;                                 // S11j: true = the shirt moves as ONE piece (the arm bones are not used): the arm joints of a cropped photo or a webcam are too shaky and tear the shirt into blocks
+    this.torsoOnly = false;                                 // true = rigid one-piece shirt; false = articulated full-body skinning
+    this.limbBlend = 1.0;                                   // 0..1: smooth damping between torso motion and articulated limbs to prevent sleeve tearing
   }
 
   get count() { return this.rest.length / 2; }
 
   /**
-   * Moves the puppet to the live pose. `liveJoints` is jointsFromPose()'s result for the live person. Returns true when the pose was
-   * usable (both shoulders seen); false leaves the puppet where it was.
+   * Moves the puppet to the live pose. `liveJoints` is jointsFromPose()'s result for the live person.
+   * Optional `liveHead` ({ chin: [x, y], faceW }) pins the shirt collar to the 30 FPS tracked face so the torso never lags
+   * behind the head or drops out when shoulders move near the camera edge.
    */
-  update(liveJoints) {
-    const live = boneSegments(liveJoints);
-    if (!live) return false;
-    const torso = boneTransform(this.restBones.torso, live.bones.torso);
+  update(liveJoints, liveHead = null) {
+    let live = boneSegments(liveJoints);
+    const headOk = liveHead && Array.isArray(liveHead.chin) && Number.isFinite(liveHead.chin[0]) && Number.isFinite(liveHead.chin[1]) && liveHead.faceW > 1e-4;
+    if (!live) {
+      // Fallback: if PoseLandmarker missed shoulders temporarily, drive the torso cleanly from the live tracked head/chin
+      if (!headOk || !this.restChin || !(this.restFaceW > 1e-4)) return false;
+      const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, liveHead.faceW / this.restFaceW));
+      const mid = [
+        liveHead.chin[0] + (this.restBones.torso[0][0] - this.restChin[0]) * scale,
+        liveHead.chin[1] + (this.restBones.torso[0][1] - this.restChin[1]) * scale,
+      ];
+      const hip = [
+        mid[0] + (this.restBones.torso[1][0] - this.restBones.torso[0][0]) * scale,
+        mid[1] + (this.restBones.torso[1][1] - this.restBones.torso[0][1]) * scale,
+      ];
+      live = { width: this.shoulderWidth * scale, bones: { torso: [mid, hip] } };
+    }
+    let torso = boneTransform(this.restBones.torso, live.bones.torso);
     if (!torso) return false;
+    if (headOk && this.restChin && this.restFaceW > 1e-4) {
+      // Head-pinned collar lock: blend torso top anchor toward the live chin + rest chin-to-shoulder offset (zero lag, zero collar gap)
+      const ox = this.restBones.torso[0][0] - this.restChin[0];
+      const oy = this.restBones.torso[0][1] - this.restChin[1];
+      const pinX = liveHead.chin[0] + torso.s * (torso.cos * ox - torso.sin * oy);
+      const pinY = liveHead.chin[1] + torso.s * (torso.sin * ox + torso.cos * oy);
+      const pin = 0.65;
+      torso = { ...torso, a1: [torso.a1[0] + (pinX - torso.a1[0]) * pin, torso.a1[1] + (pinY - torso.a1[1]) * pin] };
+    }
+    const blend = this.torsoOnly ? 0 : Math.min(1, Math.max(0, Number(this.limbBlend) || 0));
+    const clampLimb = (raw) => {
+      if (!raw || blend <= 0) return torso;
+      // Clamp foreshortened limb scale relative to the torso so moving an arm toward the camera never collapses or tears the sleeve
+      const s = Math.max(torso.s * LIMB_REL_MIN, Math.min(torso.s * LIMB_REL_MAX, raw.s));
+      if (blend >= 0.999) return { ...raw, s };
+      const a0 = raw.a0;
+      const tPos = [torso.a1[0] + torso.s * (torso.cos * (a0[0] - torso.a0[0]) - torso.sin * (a0[1] - torso.a0[1])),
+                    torso.a1[1] + torso.s * (torso.sin * (a0[0] - torso.a0[0]) + torso.cos * (a0[1] - torso.a0[1]))];
+      const angT = Math.atan2(torso.sin, torso.cos);
+      const angR = Math.atan2(raw.sin, raw.cos);
+      let dAng = angR - angT;
+      while (dAng > Math.PI) dAng -= 2 * Math.PI;
+      while (dAng < -Math.PI) dAng += 2 * Math.PI;
+      const ang = angT + dAng * blend;
+      return {
+        cos: Math.cos(ang),
+        sin: Math.sin(ang),
+        s: torso.s + (s - torso.s) * blend,
+        a0,
+        a1: [tPos[0] + (raw.a1[0] - tPos[0]) * blend, tPos[1] + (raw.a1[1] - tPos[1]) * blend],
+      };
+    };
     // a bone that is not seen (in the photo or live) moves with the torso
-    const tf = BONES.map((name) => (name === "torso" || this.torsoOnly ? torso : boneTransform(this.restBones[name], live.bones[name]) || torso));
+    const tf = BONES.map((name) => (name === "torso" || this.torsoOnly ? torso : clampLimb(boneTransform(this.restBones[name], live.bones[name]))));
     const B = BONES.length, w = this.weights, rest = this.rest, out = this.pos;
     const anchors = this.anchors, anchorLive = this.anchorLive;
     for (let i = 0; i < this.count; i++) {
@@ -139,13 +197,40 @@ export class BodyPuppet {
 }
 
 /**
+ * Estimates rest shoulder joints directly from a photo's 468 face landmarks when the photo is cropped too close for PoseLandmarker
+ * to detect shoulders cleanly. Returns a joints object compatible with boneSegments(), or null.
+ */
+export function shouldersFromFace(faceLandmarks, aspect) {
+  if (!faceLandmarks || faceLandmarks.length < 468 || !(aspect > 0)) return null;
+  const l = faceLandmarks[234], r = faceLandmarks[454], top = faceLandmarks[10], chin = faceLandmarks[152];
+  if (!l || !r || !top || !chin) return null;
+  const cx = ((l.x + r.x) * 0.5) * aspect;
+  const faceW = Math.hypot((r.x - l.x) * aspect, r.y - l.y);
+  const faceH = Math.hypot((chin.x - top.x) * aspect, chin.y - top.y);
+  if (!(faceW > 1e-4) || !(faceH > 1e-4)) return null;
+  const shY = Math.min(0.96, chin.y + 0.52 * faceH);
+  const half = Math.max(faceW * 1.15, 0.12);
+  const j = {};
+  for (const name of Object.keys(POSE)) j[name] = null;
+  j.lSh = [cx + half, shY];
+  j.rSh = [cx - half, shY];
+  return j;
+}
+
+/**
  * Builds the puppet for a photo. `mask` is { width, height, data } (255 = body skin or clothes), `photoPose` the photo's 33 pose points,
  * `aspect` its width / height. Returns null when the photo shows too little body (no shoulders, or almost none of the body).
  */
 export function buildBodyPuppet(mask, photoPose, aspect, options = {}) {
   if (!mask || !(aspect > 0)) return null;
-  const joints = jointsFromPose(photoPose, aspect, options.minVisibility ?? 0.5);
-  const seg = boneSegments(joints);
+  const minVis = options.minVisibility ?? 0.5;
+  let joints = jointsFromPose(photoPose, aspect, minVis);
+  let seg = boneSegments(joints);
+  if (!seg && options.photoFace) {
+    // Fallback for head-and-shoulders portraits where shoulders are near the bottom crop edge
+    joints = jointsFromPose(photoPose, aspect, Math.min(minVis, 0.2));
+    seg = boneSegments(joints) || boneSegments(shouldersFromFace(options.photoFace, aspect));
+  }
   if (!seg) return null;
   const unit = 1 / mask.height;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, on = 0;
@@ -198,8 +283,15 @@ export function buildBodyPuppet(mask, photoPose, aspect, options = {}) {
   }
   const uv = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) { uv[2 * i] = rest[2 * i] / aspect; uv[2 * i + 1] = rest[2 * i + 1]; }
+  let restChin = null, restFaceW = 0;
+  if (options.photoFace && options.photoFace.length >= 468) {
+    const pf = options.photoFace;
+    restChin = [pf[152].x * aspect, pf[152].y];
+    restFaceW = Math.hypot((pf[454].x - pf[234].x) * aspect, pf[454].y - pf[234].y);
+  }
   return new BodyPuppet({
     rest: Float32Array.from(rest), uv, anchors, weights, triangles: Uint16Array.from(tris), restBones: seg.bones, shoulderWidth: seg.width,
+    restChin, restFaceW,
     stats: { points: n, cells, bones: BONES.filter((b) => seg.bones[b]).length },
   });
 }

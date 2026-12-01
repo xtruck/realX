@@ -6,7 +6,7 @@
 
 export const HALO = Object.freeze({
   reach: 0.25,        // at amount 1 the photo's hair grows outwards by this fraction of the face width (outer tap ring)
-  defaultAmount: 0.5, // slider default (50%)
+  defaultAmount: 0,   // default 0%: real webcam testing showed 50% drew a translucent grey double-outline halo around the crown
   inner: 0.5,         // the inner tap ring sits at this fraction of the outer radius
   innerWeight: 1.0,   // a head pixel found on the inner ring counts fully, ...
   outerWeight: 0.6,   // ... one found only on the outer ring counts this much: the edge fades out

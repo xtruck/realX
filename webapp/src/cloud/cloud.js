@@ -1,0 +1,491 @@
+// realX Cloud NVIDIA H100 4K Live Studio controller (strict-CSP compliant; bundled into /cloud.bundle.js).
+import { openCameraStream } from "../camera.js";
+import { ConsentClient, sha256Hex } from "../facemesh/consent.js";
+import { labelProblem, readLabel } from "../facemesh/guard.js";
+import { buildIceServers, normalizePodUrl, podWsUrl, resolveStreamMode, validateCloudConsent } from "./protocol.js";
+
+const $ = (id) => document.getElementById(id);
+
+const localVideo = $("localCam");
+const remoteVideo = $("remoteVideo");
+const fallbackImg = $("fallbackImg");
+const badge = $("badge");
+
+let localStream = null;
+let pc = null;
+let ws = null;
+let activePodUrl = "";
+let activeToken = "";
+let selectedFile = null;
+let selectedSha = "";
+let consent = new ConsentClient();
+let healthTimer = null;
+let guardTimer = null;
+let httpLoopActive = false;
+let wsLoopActive = false;
+let lastHealth = null;
+let streamActive = false;
+
+const probe = (window.__cloud = {
+  state: "idle",
+  connected: false,
+  mode: "none",
+  engine: "editalive",
+  resolution: "4k",
+  upscaler: "-",
+  gpu: "-",
+  fps: 0,
+  inferMs: 0,
+  rttMs: 0,
+  label: "",
+  error: "",
+});
+
+function setStatus(msg, kind = "") {
+  const el = $("status");
+  if (!el) return;
+  el.textContent = msg;
+  el.dataset.kind = kind;
+}
+
+function showToast(msg) {
+  const el = $("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(window._cloudToast);
+  window._cloudToast = setTimeout(() => { el.hidden = true; }, 3500);
+}
+
+async function podFetch(path, options = {}) {
+  const res = normalizePodUrl($("podUrl").value);
+  if (!res.ok) throw new Error(res.reason);
+  const tok = ($("podToken").value || "").trim();
+  if (!tok) throw new Error("Paste the Pod Access Token printed by start_h100.sh");
+  const headers = new Headers(options.headers || {});
+  headers.set("Authorization", `Bearer ${tok}`);
+  const resp = await fetch(`${res.url}${path}`, { ...options, headers });
+  if (!resp.ok) {
+    let detail = `${resp.status} ${resp.statusText}`;
+    try {
+      const body = await resp.json();
+      if (body && body.detail) detail = body.detail;
+    } catch { /* plain error */ }
+    throw new Error(detail);
+  }
+  return resp;
+}
+
+function renderHealth(h) {
+  lastHealth = h;
+  probe.gpu = h.gpu ? `${h.gpu.name} (${h.gpu.vram_used_gb}/${h.gpu.vram_total_gb} GB)` : "-";
+  probe.fps = h.fps || 0;
+  probe.inferMs = h.infer_ms || 0;
+  probe.engine = h.engine || probe.engine;
+  probe.resolution = h.resolution || probe.resolution;
+  probe.upscaler = h.upscaler_backend || "-";
+  $("hudGpu").textContent = h.gpu ? h.gpu.name : "-";
+  $("hudVram").textContent = h.gpu && h.gpu.vram_total_gb ? `${h.gpu.vram_used_gb} / ${h.gpu.vram_total_gb} GB` : "CPU / Test";
+  $("hudFps").textContent = h.fps ? `${h.fps.toFixed(1)}` : "-";
+  $("hudLatency").textContent = h.infer_ms ? `${h.infer_ms.toFixed(0)} ms` : "-";
+  const upTag = h.upscaler_backend === "realesrgan_x4_fp16" ? "Neural 4K" : (h.upscaler_backend || "");
+  $("hudRes").textContent = `${(h.resolution || "-").toUpperCase()}${upTag ? ` (${upTag})` : ""}`;
+  $("hudEngine").textContent = `${h.engine || "-"} (${h.engine_loaded ? "ready" : "standby"})`;
+}
+
+async function checkPod() {
+  setStatus("Checking H100 Cloud GPU worker...");
+  try {
+    const t0 = performance.now();
+    const resp = await podFetch("/api/health");
+    const rtt = Math.round(performance.now() - t0);
+    const h = await resp.json();
+    probe.rttMs = rtt;
+    $("hudRtt").textContent = `${rtt} ms`;
+    renderHealth(h);
+    const transport = h.ws_ready ? "WSS 4K + WebRTC" : (h.webrtc_ready ? "WebRTC" : "HTTP fallback");
+    setStatus(`Connected to ${h.gpu.name} — ${h.engine_detail} | Upscaler: ${h.upscaler_backend || "lanczos"} (RTT ${rtt} ms, ${transport}).`, "ok");
+    showToast(`Pod online: ${h.gpu.name}`);
+    return h;
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    probe.error = msg;
+    setStatus(`Could not reach Cloud GPU pod: ${msg}`, "err");
+    return null;
+  }
+}
+
+async function ensureCamera() {
+  if (localStream && localStream.getVideoTracks().some((t) => t.readyState === "live")) return localStream;
+  localStream = await openCameraStream({ width: 1280, height: 720, frameRate: 30 });
+  localVideo.srcObject = localStream;
+  await localVideo.play();
+  return localStream;
+}
+
+function checkLabelGuard() {
+  if (!streamActive) { probe.label = ""; return; }
+  const view = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+  const prob = labelProblem(readLabel(document, window, badge), view);
+  probe.label = prob;
+  remoteVideo.style.visibility = prob ? "hidden" : "visible";
+  fallbackImg.style.visibility = prob ? "hidden" : "visible";
+  if (prob) setStatus(`Output paused: ${prob}`, "err");
+}
+
+function startTimers() {
+  stopTimers();
+  guardTimer = setInterval(checkLabelGuard, 250);
+  healthTimer = setInterval(async () => {
+    if (!streamActive) return;
+    try {
+      await consent.check();
+      const v = consent.valid();
+      if (!v.ok) {
+        await stopStream(`Local consent ended: ${v.reason}`);
+        return;
+      }
+      const t0 = performance.now();
+      const resp = await podFetch("/api/health");
+      probe.rttMs = Math.round(performance.now() - t0);
+      $("hudRtt").textContent = `${probe.rttMs} ms`;
+      renderHealth(await resp.json());
+    } catch { /* transient network hiccup; next tick retries */ }
+  }, 2000);
+}
+
+function stopTimers() {
+  if (guardTimer) clearInterval(guardTimer);
+  if (healthTimer) clearInterval(healthTimer);
+  guardTimer = null;
+  healthTimer = null;
+}
+
+async function startWssBinaryStream() {
+  const wsUrl = podWsUrl(activePodUrl);
+  if (!wsUrl) throw new Error("Invalid Pod WebSocket URL");
+  wsLoopActive = true;
+  remoteVideo.hidden = true;
+  fallbackImg.hidden = false;
+  probe.mode = "wss";
+  probe.state = "connecting";
+
+  await new Promise((resolve, reject) => {
+    const sock = new WebSocket(wsUrl);
+    ws = sock;
+    sock.binaryType = "blob";
+    let prevUrl = "";
+    let authed = false;
+    let inFlight = false;
+    const scratch = document.createElement("canvas");
+    const sctx = scratch.getContext("2d");
+
+    const sendNextFrame = () => {
+      if (!wsLoopActive || !streamActive || !authed || sock.readyState !== WebSocket.OPEN) return;
+      if (inFlight || sock.bufferedAmount > 512 * 1024) {
+        setTimeout(sendNextFrame, 25);
+        return;
+      }
+      if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
+        scratch.width = Math.min(832, localVideo.videoWidth);
+        scratch.height = Math.round(scratch.width * (localVideo.videoHeight / localVideo.videoWidth));
+        sctx.drawImage(localVideo, 0, 0, scratch.width, scratch.height);
+        inFlight = true;
+        scratch.toBlob((blob) => {
+          if (blob && wsLoopActive && sock.readyState === WebSocket.OPEN) {
+            sock.send(blob);
+          } else {
+            inFlight = false;
+          }
+        }, "image/jpeg", 0.80);
+      } else {
+        setTimeout(sendNextFrame, 50);
+      }
+    };
+
+    sock.onopen = () => {
+      sock.send(JSON.stringify({ type: "auth", token: activeToken }));
+    };
+    sock.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "ready") {
+            authed = true;
+            probe.connected = true;
+            probe.state = "connected";
+            if (msg.health) renderHealth(msg.health);
+            setStatus("Live H100 WSS 4K stream active! Click Clean OBS Stage to capture into OBS Virtual Camera.", "ok");
+            resolve();
+            sendNextFrame();
+          }
+        } catch { /* ignore malformed control frame */ }
+        return;
+      }
+      if (ev.data instanceof Blob) {
+        inFlight = false;
+        const url = URL.createObjectURL(ev.data);
+        fallbackImg.src = url;
+        if (prevUrl) URL.revokeObjectURL(prevUrl);
+        prevUrl = url;
+        if (wsLoopActive && streamActive) setTimeout(sendNextFrame, 10);
+      }
+    };
+    sock.onerror = () => {
+      if (!authed) reject(new Error("WebSocket connection to H100 pod failed"));
+    };
+    sock.onclose = (ev) => {
+      wsLoopActive = false;
+      if (prevUrl) URL.revokeObjectURL(prevUrl);
+      if (!authed) reject(new Error(ev.reason || `WebSocket closed (${ev.code})`));
+      else if (streamActive) setStatus(`H100 WebSocket stream closed (${ev.code}). Click Start to reconnect.`, "err");
+    };
+  });
+}
+
+async function startWebRtc(stream, health) {
+  const iceServers = buildIceServers({
+    turnUrl: $("turnUrl").value,
+    turnUser: $("turnUser").value,
+    turnPass: $("turnPass").value,
+    serverDefaults: health.default_ice_servers || [],
+  });
+  pc = new RTCPeerConnection({ iceServers });
+  pc.ontrack = (ev) => {
+    if (ev.streams && ev.streams[0]) {
+      remoteVideo.srcObject = ev.streams[0];
+      remoteVideo.hidden = false;
+      fallbackImg.hidden = true;
+      remoteVideo.play().catch(() => {});
+    }
+  };
+  pc.onconnectionstatechange = async () => {
+    const s = pc ? pc.connectionState : "closed";
+    probe.state = s;
+    if (s === "connected") {
+      probe.connected = true;
+      setStatus("Live H100 WebRTC stream active! Click Clean OBS Stage to capture into OBS Virtual Camera.", "ok");
+    } else if (s === "failed" && streamActive && health.ws_ready) {
+      setStatus("WebRTC UDP blocked by firewall/proxy — automatically switching to encrypted WSS 4K stream...");
+      try {
+        if (pc) { pc.close(); pc = null; }
+        await startWssBinaryStream();
+      } catch (err) {
+        setStatus(`Fallback WSS stream failed: ${err && err.message ? err.message : err}`, "err");
+      }
+    } else if (s === "failed" || s === "disconnected") {
+      setStatus(`WebRTC connection ${s}. Switch Transport to WSS Binary Stream (works on every RunPod proxy) or add a TURN relay.`, "err");
+    }
+  };
+  for (const track of stream.getVideoTracks()) {
+    pc.addTrack(track, stream);
+  }
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await new Promise((resolve) => {
+    if (pc.iceGatheringState === "complete") return resolve();
+    const timer = setTimeout(resolve, 1500);
+    pc.onicegatheringstatechange = () => {
+      if (pc && pc.iceGatheringState === "complete") { clearTimeout(timer); resolve(); }
+    };
+  });
+  const resp = await podFetch("/api/offer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sdp: pc.localDescription.sdp,
+      type: pc.localDescription.type,
+      ice_servers: iceServers,
+    }),
+  });
+  const answer = await resp.json();
+  await pc.setRemoteDescription(new RTCSessionDescription(answer));
+  probe.mode = "webrtc";
+}
+
+async function startHttpFrameBridge() {
+  httpLoopActive = true;
+  probe.mode = "http-frames";
+  probe.connected = true;
+  probe.state = "connected";
+  remoteVideo.hidden = true;
+  fallbackImg.hidden = false;
+  const scratch = document.createElement("canvas");
+  const sctx = scratch.getContext("2d");
+  let prevUrl = "";
+  const pump = async () => {
+    if (!httpLoopActive || !streamActive) return;
+    if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
+      scratch.width = Math.min(832, localVideo.videoWidth);
+      scratch.height = Math.round(scratch.width * (localVideo.videoHeight / localVideo.videoWidth));
+      sctx.drawImage(localVideo, 0, 0, scratch.width, scratch.height);
+      const blob = await new Promise((r) => scratch.toBlob(r, "image/jpeg", 0.82));
+      if (blob && httpLoopActive) {
+        try {
+          const resp = await podFetch("/api/frame", { method: "POST", body: blob, headers: { "Content-Type": "image/jpeg" } });
+          const outBlob = await resp.blob();
+          const url = URL.createObjectURL(outBlob);
+          fallbackImg.src = url;
+          if (prevUrl) URL.revokeObjectURL(prevUrl);
+          prevUrl = url;
+        } catch (err) {
+          setStatus(`Frame bridge error: ${err && err.message ? err.message : err}`, "err");
+        }
+      }
+    }
+    if (httpLoopActive) setTimeout(pump, 50);
+  };
+  pump();
+}
+
+async function startStream() {
+  const check = validateCloudConsent(selectedSha, $("consentPhoto").checked, $("consentCloud").checked);
+  if (!check.ok) { setStatus(check.reason, "err"); return; }
+
+  $("startBtn").disabled = true;
+  try {
+    const health = await checkPod();
+    if (!health) return;
+    setStatus("Issuing local signed consent record for this photo...");
+    consent = new ConsentClient();
+    await consent.issue(selectedSha, Number($("consentHours").value || 2), true);
+
+    setStatus("Configuring H100 neural engine & 4K upscaler...");
+    const engine = $("engineSelect").value;
+    const resolution = $("resSelect").value;
+    const upscaler = $("upscalerSelect").value;
+    const prompt = ($("stylePrompt").value || "").trim();
+    const cfgResp = await podFetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ engine, resolution, upscaler, prompt }),
+    });
+    const updatedHealth = await cfgResp.json();
+    renderHealth(updatedHealth);
+
+    setStatus("Uploading reference photo to H100 VRAM (RAM/VRAM only, never saved to disk)...");
+    const fd = new FormData();
+    fd.append("file", selectedFile);
+    fd.append("prompt", prompt);
+    fd.append("consent_sha256", selectedSha);
+    await podFetch("/api/reference", { method: "POST", body: fd });
+
+    setStatus("Opening local camera & establishing encrypted Cloud H100 stream...");
+    const stream = await ensureCamera();
+    activePodUrl = normalizePodUrl($("podUrl").value).url;
+    activeToken = ($("podToken").value || "").trim();
+    streamActive = true;
+    badge.hidden = false;
+    $("livePill").hidden = false;
+    $("stopBtn").disabled = false;
+
+    const preferred = $("transportSelect") ? $("transportSelect").value : "auto";
+    const mode = resolveStreamMode(updatedHealth, activePodUrl, preferred);
+    if (mode === "webrtc") await startWebRtc(stream, updatedHealth);
+    else if (mode === "wss") await startWssBinaryStream();
+    else await startHttpFrameBridge();
+    startTimers();
+    showToast(`H100 Live Stream active (${resolution.toUpperCase()} via ${mode.toUpperCase()})`);
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    probe.error = msg;
+    setStatus(`Could not start H100 stream: ${msg}`, "err");
+    await stopStream();
+  } finally {
+    $("startBtn").disabled = false;
+  }
+}
+
+async function stopStream(reason = "Session stopped: connection closed, GPU VRAM wiped, local consent revoked.") {
+  streamActive = false;
+  httpLoopActive = false;
+  wsLoopActive = false;
+  stopTimers();
+  if (ws) {
+    try { ws.close(1000, "User stopped"); } catch { /* already closed */ }
+    ws = null;
+  }
+  if (pc) {
+    try { pc.close(); } catch { /* already closed */ }
+    pc = null;
+  }
+  remoteVideo.srcObject = null;
+  remoteVideo.hidden = false;
+  fallbackImg.hidden = true;
+  badge.hidden = true;
+  $("livePill").hidden = true;
+  $("stopBtn").disabled = true;
+  probe.connected = false;
+  probe.state = "idle";
+  probe.mode = "none";
+
+  if (activePodUrl && activeToken) {
+    try {
+      await fetch(`${activePodUrl}/api/session/clear`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+    } catch { /* best-effort remote clear */ }
+  }
+  try { await consent.revoke(); } catch { /* best-effort */ }
+  setStatus(reason);
+  showToast("Stopped & wiped GPU session");
+}
+
+function wireUi() {
+  $("checkBtn").addEventListener("click", checkPod);
+  $("photoBtn").addEventListener("click", () => $("photoFile").click());
+  $("photoFile").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    selectedFile = f;
+    selectedSha = await sha256Hex(f);
+    $("photoName").textContent = `${f.name} (${Math.round(f.size / 1024)} KB • SHA-256 ${selectedSha.slice(0, 10)}...)`;
+    const thumb = $("photoPreview");
+    thumb.src = URL.createObjectURL(f);
+    thumb.hidden = false;
+    setStatus("Reference photo ready. Confirm the consent checkboxes and click Start Live H100 Stream.");
+  });
+  $("startBtn").addEventListener("click", startStream);
+  $("stopBtn").addEventListener("click", () => stopStream());
+  $("applyCfgBtn").addEventListener("click", async () => {
+    try {
+      const resp = await podFetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          engine: $("engineSelect").value,
+          resolution: $("resSelect").value,
+          upscaler: $("upscalerSelect").value,
+          prompt: ($("stylePrompt").value || "").trim(),
+        }),
+      });
+      renderHealth(await resp.json());
+      showToast(`Applied ${$("engineSelect").value} @ ${$("resSelect").value.toUpperCase()}`);
+    } catch (err) {
+      setStatus(`Config update failed: ${err && err.message ? err.message : err}`, "err");
+    }
+  });
+  $("mirrorBtn").addEventListener("click", (e) => {
+    const on = $("stage").classList.toggle("mirror");
+    e.currentTarget.setAttribute("aria-pressed", String(on));
+  });
+  const toggleStage = () => {
+    const on = document.body.classList.toggle("stage-only");
+    $("stageOnlyBtn").setAttribute("aria-pressed", String(on));
+    if (on) showToast("Clean OBS Stage active — press Esc to return");
+  };
+  $("stageOnlyBtn").addEventListener("click", toggleStage);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.body.classList.contains("stage-only")) toggleStage();
+  });
+  if (new URLSearchParams(location.search).get("stage") === "1") document.body.classList.add("stage-only");
+  window.addEventListener("pagehide", () => {
+    stopStream();
+    if (localStream) localStream.getTracks().forEach((t) => t.stop());
+  });
+}
+
+wireUi();
+setStatus("Enter your RunPod / Vast.ai H100 Pod URL and Access Token to connect.");

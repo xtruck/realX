@@ -134,24 +134,18 @@ def _voice(src: str, dst: str, semitones: float, preset: str | None = None) -> i
     return 0
 
 
-def _serve(port: int, source: str, open_browser: bool, avatar: str | None = None, vcam=None) -> int:
-    from realx.models import ModelError, ensure_model
-    from realx.server import Engine, Server
+def _serve(port: int, open_browser: bool) -> int:
+    from realx.server import Server
 
     try:
-        ensure_model("yunet")
-    except ModelError as exc:
-        print(f"cannot start: {exc}", file=sys.stderr)
-        return 2
-    try:
-        server = Server(Engine(source=source, vcam=vcam), port=port, avatar_path=avatar)
+        server = Server(port=port)
     except (OSError, ValueError) as exc:
         print(f"cannot start: {exc}", file=sys.stderr)
         return 2
     server.start()
     url = f"http://127.0.0.1:{server.port}/"
     link = f"{url}?token={server.token}"  # the page swaps it for a cookie at once; anything else on this PC lacks it
-    print(f"realX control room: {link}  (Ctrl+C to stop)")
+    print(f"realX Photoreal Full-Body Studio: {link}  (Ctrl+C to stop)", flush=True)
     if open_browser:
         webbrowser.open(link)
     try:
@@ -214,16 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     bc.add_argument("--synthetic", action="store_true", help="no hardware: a paced fake source, checks the harness only")
     bc.add_argument("--json", default=None, metavar="PATH")
 
-    s = sub.add_parser("serve", help="open the control room in your browser")
+    s = sub.add_parser("serve", help="open the Photoreal Full-Body Live Swap Studio in your browser")
     s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--source", default="demo:dance", help="camera or demo:<dance|jump|sprint|spin|static>")
-    s.add_argument("--avatar", default=None, help="your own .vrm character (default: the bundled original, Pip)")
     s.add_argument("--no-browser", action="store_true")
     s.add_argument("--offline", action="store_true", help="never download models (same as REALX_OFFLINE=1)")
-    s.add_argument("--virtual-camera", choices=("pyvirtualcam", "softcam"), default=None,
-                   help="also send the avatar picture, with its label and watermark, to a virtual camera on this PC (off by default)")
-    s.add_argument("--softcam-dll", default=None, help="absolute path to softcam.dll (for --virtual-camera softcam)")
-    s.add_argument("--vcam-size", default="1280x720", help="virtual camera size WxH, multiples of four (default 1280x720)")
 
     args = parser.parse_args(argv)
     try:
@@ -266,17 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         if args.offline:
             os.environ["REALX_OFFLINE"] = "1"
-        vcam = None
-        if args.virtual_camera:
-            from realx.vcam import VirtualCamera, VirtualCameraConfig
-
-            try:
-                w, h = (int(v) for v in args.vcam_size.lower().split("x"))
-                vcam = VirtualCamera(VirtualCameraConfig(enabled=True, backend=args.virtual_camera, width=w, height=h,
-                                                         softcam_dll=args.softcam_dll))
-            except ValueError as exc:
-                parser.error(f"virtual camera: {exc}")
-        return _serve(args.port, args.source, not args.no_browser, args.avatar, vcam)
+        return _serve(args.port, not args.no_browser)
     return _selftest()
 
 

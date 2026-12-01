@@ -114,8 +114,8 @@ test("the camera list for the control room is cleaned and bounded, and drops mic
   assert.deepEqual(cameraList(undefined), []);
 });
 
-test("both browser pages open the camera through camera.js and never ask for facingMode themselves", () => {
-  for (const file of ["../src/tracker.js", "../src/facemesh/page.js"]) {
+test("the photoreal studio opens the camera through camera.js and never asks for facingMode itself", () => {
+  for (const file of ["../src/facemesh/page.js"]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.ok(/openCameraStream\(/.test(src), `${file} must use openCameraStream`);
     assert.ok(!/getUserMedia\(/.test(src), `${file} must not call getUserMedia directly`);

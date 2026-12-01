@@ -9,7 +9,7 @@
 //    while colour matching is on, and (S10c) while "Show my hands on top" is on. The shader reads it to take the live face's colour and lighting (a blurred
 //    copy) and give them to the photo's detail, so the photo does not look like a sticker. That one method is the only
 //    place the video is named; facemesh.test.mjs checks it, and a browser test counts real read-back calls (must be 0).
-import { LEFT_EYE, RIGHT_EYE, TRIANGLE_COUNT, VERTEX_COUNT, blendShape, edgeDepth, faceBox, flatten, keepMask, mouthKeepWeights, shapeWeights } from "./mesh.js";
+import { LEFT_EYE, RIGHT_EYE, TRIANGLE_COUNT, VERTEX_COUNT, blendShape, edgeDepth, eyeGaze, faceBox, flatten, keepMask, mouthKeepWeights, mouthOpening, shapeWeights } from "./mesh.js";
 import { HALO, haloAmount, haloScale } from "./hairhalo.js";
 import { featherBand } from "./edgefeather.js";
 import { HEAD_VERTEX_COUNT, OVAL_COUNT, FACE_OVAL, RINGS, REACH, RING_TRIANGLES, headFade, neckAnchor, ringFlag, ringPoints, ringTriangles } from "./head.js";
@@ -37,24 +37,23 @@ uniform float u_head; uniform float u_ringMatch; uniform float u_halo;   // gap 
 uniform float u_keepEyes; uniform float u_match; uniform float u_keep; uniform float u_opacity; uniform vec2 u_rl; uniform vec2 u_rp;
 uniform float u_relight; uniform vec2 u_lp[5]; uniform vec2 u_pp[5];   // S11: lighting-only match, see lightOf()
 uniform float u_glasses; uniform vec2 u_eyeA; uniform vec2 u_eyeB; uniform vec2 u_eyeAsp;   // S11: the photo's spectacles (see glassesBand)
+uniform vec4 u_gaze; uniform vec2 u_eyeOpen;   // live iris gaze (lx, ly, rx, ry) and eyelid openness (openL, openR) on the photo's own eyes
+uniform vec2 u_mouthC; uniform vec2 u_mouthR; uniform vec3 u_mouthRot; uniform float u_mouthOpen;   // rotated almond mouth cutout: (cos, sin, aspect)
 
-// 13 taps: the centre and two hexagon rings. A cheap blur whose size follows the face.
+// Fast 5-tap blur: 2.6x fewer GPU texture fetches on integrated graphics (Intel UHD) while preserving smooth broad-light blending.
 vec3 soften(sampler2D t, vec2 c, vec2 r) {
-  const float h = 0.8660254;
-  vec3 s = texture2D(t, c).rgb;
-  s += texture2D(t, c + vec2( 1.0, 0.0) * r).rgb + texture2D(t, c + vec2( 0.5,  h) * r).rgb + texture2D(t, c + vec2(-0.5,  h) * r).rgb;
-  s += texture2D(t, c + vec2(-1.0, 0.0) * r).rgb + texture2D(t, c + vec2(-0.5, -h) * r).rgb + texture2D(t, c + vec2( 0.5, -h) * r).rgb;
-  s += texture2D(t, c + vec2( 2.0, 0.0) * r).rgb + texture2D(t, c + vec2( 1.0,  2.0 * h) * r).rgb + texture2D(t, c + vec2(-1.0,  2.0 * h) * r).rgb;
-  s += texture2D(t, c + vec2(-2.0, 0.0) * r).rgb + texture2D(t, c + vec2(-1.0, -2.0 * h) * r).rgb + texture2D(t, c + vec2( 1.0, -2.0 * h) * r).rgb;
-  return s / 13.0;
+  vec3 s = texture2D(t, c).rgb * 2.0;
+  s += texture2D(t, c + vec2(r.x, 0.0)).rgb + texture2D(t, c - vec2(r.x, 0.0)).rgb;
+  s += texture2D(t, c + vec2(0.0, r.y)).rgb + texture2D(t, c - vec2(0.0, r.y)).rgb;
+  return s / 6.0;
 }
 
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-// the average brightness of a face from five spots on it (forehead, nose, both cheeks, chin): the face's own skin level
+// the average brightness of a face from five spots on it (forehead, nose, both cheeks, chin): 5 taps instead of 15
 float lightOf(sampler2D t, vec2 p[5], vec2 r) {
   float s = 0.0;
-  for (int i = 0; i < 5; i++) s += lum(texture2D(t, p[i]).rgb) + lum(texture2D(t, p[i] + r).rgb) + lum(texture2D(t, p[i] - r).rgb);
-  return s / 15.0;
+  for (int i = 0; i < 5; i++) s += lum(texture2D(t, p[i]).rgb);
+  return s * 0.2;
 }
 vec3 toYcc(vec3 c) { float y = lum(c); return vec3(y, (c.b - y) * 0.564, (c.r - y) * 0.713); }
 vec3 fromYcc(vec3 q) { float r = q.x + q.z / 0.713, b = q.x + q.y / 0.564; return vec3(r, (q.x - 0.299 * r - 0.114 * b) / 0.587, b); }
@@ -87,38 +86,35 @@ float glassesBand() {
   return band * (1.0 - max(eyeA, eyeB));
 }
 
-// ---- S13b: make the photo look filmed by the live webcam. All measuring is done here on the GPU; no camera pixel is ever read back to JavaScript. ----
+// ---- S13b: make the photo look filmed by the live webcam. Fast iGPU version (~18 taps instead of ~85); no camera pixel read-back. ----
 uniform float u_webcam; uniform vec2 u_camTexel; uniform float u_seed;   // strength 0..1 (0 = off, exactly the old picture), one camera texel, a number that changes every frame
-float hf(sampler2D t, vec2 c, vec2 e) {   // fine detail of the luminance at c: the centre against the mean of its four neighbours e away
-  return abs(lum(texture2D(t, c).rgb) - 0.25 * (lum(texture2D(t, c + vec2(e.x, 0.0)).rgb) + lum(texture2D(t, c - vec2(e.x, 0.0)).rgb) + lum(texture2D(t, c + vec2(0.0, e.y)).rgb) + lum(texture2D(t, c - vec2(0.0, e.y)).rgb)));
+float hf(sampler2D t, vec2 c, vec2 e) {   // 3-tap fine detail of luminance at c
+  return abs(lum(texture2D(t, c).rgb) - 0.5 * (lum(texture2D(t, c + vec2(e.x, 0.0)).rgb) + lum(texture2D(t, c + vec2(0.0, e.y)).rgb)));
 }
-vec3 frameMean(sampler2D t) {   // 3 x 3 grid over the whole picture: its average colour
-  vec3 s = vec3(0.0);
-  for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s += texture2D(t, vec2(0.2 + 0.3 * float(i), 0.2 + 0.3 * float(j))).rgb;
-  return s / 9.0;
-}
-float frameSpread(sampler2D t, float m) {   // and the spread of its brightness (contrast)
-  float s = 0.0;
-  for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { float d = lum(texture2D(t, vec2(0.2 + 0.3 * float(i), 0.2 + 0.3 * float(j))).rgb) - m; s += d * d; }
-  return sqrt(s / 9.0);
+vec4 frameStats(sampler2D t) {   // 4-point sample over the picture: rgb = mean colour, a = luminance spread (contrast)
+  vec3 c0 = texture2D(t, vec2(0.25, 0.25)).rgb, c1 = texture2D(t, vec2(0.75, 0.25)).rgb;
+  vec3 c2 = texture2D(t, vec2(0.25, 0.75)).rgb, c3 = texture2D(t, vec2(0.75, 0.75)).rgb;
+  vec3 m = (c0 + c1 + c2 + c3) * 0.25;
+  float ym = lum(m), d0 = lum(c0) - ym, d1 = lum(c1) - ym, d2 = lum(c2) - ym, d3 = lum(c3) - ym;
+  return vec4(m, sqrt((d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) * 0.25));
 }
 vec3 webcamLook(vec3 c, float visible) {
   float k = u_webcam * visible;
-  // 1. blur: live fine detail against the photo's, at the same fraction of the face width, on the cheeks. A softer webcam softens the photo.
+  // 1. blur: live fine detail against the photo's on the cheeks. A softer webcam softens the photo.
   vec2 el = u_rl * 0.25, ep = u_rp * 0.25;
-  float liveHf = 0.25 * (hf(u_cam, u_lp[2], el) + hf(u_cam, u_lp[3], el) + hf(u_cam, u_lp[2] + el, el) + hf(u_cam, u_lp[3] - el, el));
-  float photoHf = 0.25 * (hf(u_photo, u_pp[2], ep) + hf(u_photo, u_pp[3], ep) + hf(u_photo, u_pp[2] + ep, ep) + hf(u_photo, u_pp[3] - ep, ep));
-  float sharp = clamp(liveHf / max(photoHf, 0.004), 0.35, 1.0);              // below 1: the live face is softer than the photo
+  float liveHf = 0.5 * (hf(u_cam, u_lp[2], el) + hf(u_cam, u_lp[3], el));
+  float photoHf = 0.5 * (hf(u_photo, u_pp[2], ep) + hf(u_photo, u_pp[3], ep));
+  float sharp = clamp(liveHf / max(photoHf, 0.004), 0.35, 1.0);
   c = mix(c, soften(u_photo, v_uv, u_rp * 0.3), (1.0 - sharp) * 0.8 * k);
-  // 3. grade: contrast and white balance of the whole live frame against the whole photo, nudged a little (at most 12% and 4%), the photo's face level kept
-  vec3 mc = frameMean(u_cam), mp = frameMean(u_photo);
-  float con = clamp(frameSpread(u_cam, lum(mc)) / max(frameSpread(u_photo, lum(mp)), 0.02), 0.88, 1.12);
-  vec3 wb = clamp((mc / max(lum(mc), 0.02)) / max(mp / max(lum(mp), 0.02), vec3(0.05)), 0.96, 1.04);
+  // 3. grade: contrast and white balance of live frame vs photo (clamped 12% and 4%), face level kept
+  vec4 sc = frameStats(u_cam), sp = frameStats(u_photo);
+  float con = clamp(sc.a / max(sp.a, 0.02), 0.88, 1.12);
+  vec3 wb = clamp((sc.rgb / max(lum(sc.rgb), 0.02)) / max(sp.rgb / max(lum(sp.rgb), 0.02), vec3(0.05)), 0.96, 1.04);
   float pivot = lightOf(u_photo, u_pp, u_rp * 0.5);
   c = mix(vec3(pivot), c, mix(1.0, con, 0.5 * k));
   c *= mix(vec3(1.0), wb, 0.5 * k);
-  // 2. grain: the live frame's own noise, measured at texel scale on two flat cheek patches, added fresh every frame; a little less in the highlights, none in pure black
-  float noise = 0.25 * (hf(u_cam, u_lp[2], u_camTexel) + hf(u_cam, u_lp[3], u_camTexel) + hf(u_cam, u_lp[2] + el, u_camTexel) + hf(u_cam, u_lp[3] - el, u_camTexel));
+  // 2. grain: live frame noise at texel scale on cheek, luminance-weighted, none in pure black
+  float noise = hf(u_cam, u_lp[2], u_camTexel);
   float amp = clamp(noise, 0.0, 0.04) * 1.4;
   float y = lum(c);
   float n = fract(sin(dot(v_scr * 997.0 + vec2(u_seed, u_seed * 1.7), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
@@ -129,7 +125,22 @@ vec3 webcamLook(vec3 c, float visible) {
 // ---- end S13b ----
 
 void main() {
-  vec3 photo = texture2D(u_photo, v_uv).rgb;
+  // Live iris gaze & blink shading on the swapped photo's own eyes (zero extra model; active when live eyes cutout is off)
+  vec2 sampleUv = v_uv;
+  float eyeShade = 1.0;
+  if (u_keepEyes < 0.5 && v_ring < 0.01) {
+    vec2 eyeLine = (u_eyeB - u_eyeA) * u_eyeAsp;
+    float eyeDist = max(length(eyeLine), 0.02);
+    vec2 dA = (v_uv - u_eyeA) * u_eyeAsp / eyeDist;
+    vec2 dB = (v_uv - u_eyeB) * u_eyeAsp / eyeDist;
+    float inA = 1.0 - smoothstep(0.08, 0.20, length(dA * vec2(1.0, 1.9)));
+    float inB = 1.0 - smoothstep(0.08, 0.20, length(dB * vec2(1.0, 1.9)));
+    vec2 shift = (inA * u_gaze.xy + inB * u_gaze.zw) * (eyeDist * 0.16);
+    sampleUv = clamp(v_uv - vec2(shift.x / max(u_eyeAsp.x, 0.01), shift.y), 0.0, 1.0);
+    float blinkA = inA * (1.0 - u_eyeOpen.x), blinkB = inB * (1.0 - u_eyeOpen.y);
+    eyeShade = mix(1.0, 0.84, max(blinkA, blinkB));
+  }
+  vec3 photo = texture2D(u_photo, sampleUv).rgb * eyeShade;
   vec3 matched = photo;
   if (u_match > 0.0 && u_relight > 0.0) {
     // S11, lighting only: the photo keeps ITS OWN skin colour and detail; from the live face it takes only where the light falls.
@@ -164,8 +175,22 @@ void main() {
   float head = mix(1.0, smoothstep(0.62, 0.92, texture2D(u_mask, v_uv).r) * inside, ringW * u_head);   // S11h: the edge is taken from inside the head, or the photo's background shows as a light halo
   if (u_webcam > 0.0 && u_match > 0.0) colour = webcamLook(colour, step(0.002, smoothstep(0.0, 1.0, v_fade) * u_opacity * head));   // S13b: never where nothing is drawn
   float keepAmt = u_keep * smoothstep(0.35, 1.0, v_keep) + u_keepEyes * smoothstep(0.35, 1.0, -v_keep);   // S11e: the inside of the mouth (+1) and of the eyes (-1) stay live when asked; S12d: the wider fade also softens the patch edge at the cheeks
-  if (u_relight > 0.0 && u_match > 0.0 && keepAmt > 0.0) {      // the kept live eyes and mouth are drawn by us, in the photo's skin tone
-    colour = mix(colour, liveKept(texture2D(u_cam, v_scr).rgb), keepAmt);
+  // Rotated parabolic almond cutout: matches the true human lip opening (tall in centre, tapering smoothly to 0 at corners)
+  float mouthHole = 0.0;
+  if (u_mouthOpen > 0.005 && v_ring < 0.01) {
+    vec2 dp = vec2((v_scr.x - u_mouthC.x) * u_mouthRot.z, v_scr.y - u_mouthC.y);
+    float mx = (dp.x * u_mouthRot.x + dp.y * u_mouthRot.y) / max(u_mouthR.x, 0.001);
+    float my = (-dp.x * u_mouthRot.y + dp.y * u_mouthRot.x) / max(u_mouthR.y, 0.0005);
+    float arch = max(0.0, 1.0 - mx * mx);
+    float mDist = abs(mx) < 1.05 ? abs(my) / max(arch, 0.04) : 2.0;
+    float cornerFade = 1.0 - smoothstep(0.82, 1.02, abs(mx));
+    mouthHole = u_mouthOpen * cornerFade * (1.0 - smoothstep(0.70, 1.02, mDist));
+    float lipRim = u_mouthOpen * cornerFade * (1.0 - smoothstep(0.95, 1.40, mDist)) * (1.0 - mouthHole);
+    colour *= mix(1.0, 0.78, lipRim);   // subtle inner-lip shadow so live mouth cavity sits naturally behind the swapped lips
+  }
+  if (u_relight > 0.0 && u_match > 0.0 && keepAmt > 0.0) {      // the kept live eyes only (mouth cutout is handled cleanly by mouthHole above)
+    float eyeOnly = u_keepEyes * smoothstep(0.35, 1.0, -v_keep);
+    if (eyeOnly > 0.0) colour = mix(colour, liveKept(texture2D(u_cam, v_scr).rgb), eyeOnly);
     keepAmt = 0.0;
   }
   // S11h: a studio backdrop is sometimes called "head" by the segmenter next to the hair and skin. In the ring, a photo pixel that is both
@@ -198,7 +223,16 @@ void main() {
       head = cover;
     }
   }
-  float alpha = smoothstep(0.0, 1.0, v_fade) * (1.0 - keepAmt) * u_opacity * head;
+  float alpha = smoothstep(0.0, 1.0, v_fade) * (1.0 - keepAmt) * (1.0 - mouthHole) * u_opacity * head;
+  // Clean lower-neck taper: prevents bright photo shirt/collar pixels below the chin from forming a pale oval disc over the live clothes.
+  float fhNeck = max(abs(u_pp[4].y - u_pp[0].y), 0.02);
+  float neckDrop = (v_uv.y - u_pp[4].y) / fhNeck;
+  if (u_head > 0.0 && v_ring > 0.0 && neckDrop > 0.04) {
+    vec3 cheekP = (texture2D(u_photo, u_pp[2]).rgb + texture2D(u_photo, u_pp[3]).rgb) * 0.5;
+    float shirtReject = smoothstep(0.14, 0.32, distance(toYcc(photo).yz, toYcc(cheekP).yz)) + smoothstep(0.18, 0.38, lum(photo) - lum(cheekP));
+    float neckFade = 1.0 - smoothstep(0.16, 0.50, neckDrop) * smoothstep(0.0, 0.25, v_ring);
+    alpha *= neckFade * (1.0 - clamp(shirtReject, 0.0, 1.0) * smoothstep(0.04, 0.16, neckDrop));
+  }
   // S11i, the neck: below the chin, the live person's own neck (and ear) is wider than the photo's and shows as pale streaks beside it.
   // Where the live pixel is SKIN (near the live cheek's chroma; walls and clothes are not) and the photo has no neck, it is drawn in the photo's skin tone.
   float neckX = 1.0 - smoothstep(0.6, 0.85, abs(v_uv.x - (u_pp[2].x + u_pp[3].x) * 0.5) / max(abs(u_pp[3].x - u_pp[2].x), 0.02));   // only as wide as a neck, so a beige wall beside it is left alone
@@ -212,7 +246,7 @@ void main() {
     // melts into the collar instead of ending in a hard line. Same blurred read, no extra pass.
     float below = smoothstep(u_pp[4].y - 0.02, u_pp[4].y + 0.05, v_uv.y) * smoothstep(0.0, 0.25, v_ring);
     alpha *= 1.0 - below * (1.0 - smoothstep(0.15, 0.75, liveSkin / max(u_relight, 1e-3))) * 0.9;
-    float w = liveSkin * neckX * (1.0 - head) * v_ring * smoothstep(0.0, 0.5, v_fade + 0.5) * u_opacity;
+    float w = liveSkin * neckX * (1.0 - head) * v_ring * smoothstep(0.0, 0.5, v_fade + 0.5) * (1.0 - smoothstep(0.16, 0.46, neckDrop)) * u_opacity;
     if (w > 0.0) {
       float a = max(alpha, w);
       colour = mix(liveKept(cam), colour, alpha / max(a, 1e-4));
@@ -247,16 +281,21 @@ void main() {
     vec2 e = u_texel * 2.0;
     float soft = 0.2 * (m + texture2D(u_hair, v_uv + vec2(e.x, 0.0)).r + texture2D(u_hair, v_uv - vec2(e.x, 0.0)).r + texture2D(u_hair, v_uv + vec2(0.0, e.y)).r + texture2D(u_hair, v_uv - vec2(0.0, e.y)).r);
     a = mix(a, smoothstep(0.1, 0.9, soft), u_join);
+    // 1b. photo border: the puppet is only as big as the photo, so where the photo ends (its bottom and its sides) it fades out over a band
+    // of 12% of the photo at full join, instead of a straight cut against the live clothes. Only the photo's own pixels are used.
+    float bd = min(min(v_uv.x, 1.0 - v_uv.x), 1.0 - v_uv.y);
+    a *= smoothstep(0.0, max(0.12 * u_join, 0.0001), bd);
     // 2. neck line: with the head drawn, the puppet thins a little just under the chin, where the head's own neck takes over (never below 60%)
     float chinY = u_pp[4].y, fh = max(abs(u_pp[4].y - u_pp[0].y), 0.02);
     float nf = smoothstep(chinY + 0.05 * fh, chinY + 0.4 * fh, v_uv.y);
     a *= mix(1.0, mix(0.6, 1.0, nf), u_headOn * u_join);
-    // 3. light match: how much brighter the live face's chin is than its cheeks, against the photo's; the puppet takes that ratio (clamped 0.85-1.15),
-    // strongest at the chin and gone 1.2 face heights lower, so it meets the live-lit head without a step. Measured on the GPU, on the head's own spots.
-    float live = spotJ(u_cam, u_lp[4], u_jr) / max(0.5 * (spotJ(u_cam, u_lp[2], u_jr) + spotJ(u_cam, u_lp[3], u_jr)), 0.03);
-    float ref = spotJ(u_photo, u_pp[4], u_jr) / max(0.5 * (spotJ(u_photo, u_pp[2], u_jr) + spotJ(u_photo, u_pp[3], u_jr)), 0.03);
+    // 3. light match: chin-to-cheek + ambient room brightness + horizontal light tilt on GPU.
+    float cL = spotJ(u_cam, u_lp[2], u_jr), cR = spotJ(u_cam, u_lp[3], u_jr), pL = spotJ(u_photo, u_pp[2], u_jr), pR = spotJ(u_photo, u_pp[3], u_jr);
+    float live = spotJ(u_cam, u_lp[4], u_jr) / max(0.5 * (cL + cR), 0.03), ref = spotJ(u_photo, u_pp[4], u_jr) / max(0.5 * (pL + pR), 0.03);
     float nearChin = 1.0 - smoothstep(chinY, chinY + 1.2 * fh, v_uv.y);
-    col = clamp(col * mix(1.0, clamp(live / max(ref, 0.05), 0.85, 1.15), nearChin * u_join), 0.0, 1.0);
+    float roomGain = mix(1.0, clamp((cL + cR) / max(pL + pR, 0.06), 0.78, 1.25), 0.45 * u_join);
+    float sideTilt = clamp((cR - cL) / max(cL + cR, 0.06), -0.35, 0.35) * clamp((v_uv.x - 0.5) * 2.0, -1.0, 1.0) * 0.28 * u_join;
+    col = clamp(col * roomGain * mix(1.0, clamp(live / max(ref, 0.05), 0.85, 1.15), nearChin * u_join) * (1.0 + sideTilt), 0.0, 1.0);
   }
   // ---- end S14 join ----
   a *= inside * u_opacity;
@@ -284,9 +323,9 @@ void main() {
   vec3 cam = texture2D(u_cam, v_scr).rgb;
   if (u_skin > 0.0) {
     vec3 s = toYcc(around(u_cam, u_livePos, u_liveR)), t = toYcc(around(u_photo, u_photoPos, u_photoR)), p = toYcc(cam);
-    float w = (1.0 - smoothstep(0.04, 0.10, distance(p.yz, s.yz))) * u_skin;
+    float w = (1.0 - smoothstep(0.05, 0.12, distance(p.yz, s.yz))) * u_skin;
     p.yz += w * (t.yz - s.yz);
-    p.x += w * 0.5 * (t.x - s.x);
+    p.x *= mix(1.0, clamp(t.x / max(s.x, 0.04), 0.45, 2.2), w * 0.75);
     cam = clamp(fromYcc(p), 0.0, 1.0);
   }
   float a = v_alpha * u_opacity; gl_FragColor = vec4(cam * a, a);
@@ -369,7 +408,7 @@ export class MeshCompositor {
     gl.useProgram(this.program);
     const attr = (name) => gl.getAttribLocation(this.program, name);
     this.loc = { pos: attr("a_pos"), uv: attr("a_uv"), fade: attr("a_fade"), keep: attr("a_keep"), ring: attr("a_ring") };
-    this.uni = Object.fromEntries(["u_photo", "u_cam", "u_mask", "u_head", "u_ringMatch", "u_halo", "u_match", "u_keep", "u_keepEyes", "u_opacity", "u_rl", "u_rp", "u_glasses", "u_eyeA", "u_eyeB", "u_eyeAsp", "u_relight", "u_lp", "u_pp", "u_webcam", "u_camTexel", "u_seed"].map((n) => [n, gl.getUniformLocation(this.program, n)]));
+    this.uni = Object.fromEntries(["u_photo", "u_cam", "u_mask", "u_head", "u_ringMatch", "u_halo", "u_match", "u_keep", "u_keepEyes", "u_opacity", "u_rl", "u_rp", "u_glasses", "u_eyeA", "u_eyeB", "u_eyeAsp", "u_relight", "u_lp", "u_pp", "u_webcam", "u_camTexel", "u_seed", "u_gaze", "u_eyeOpen", "u_mouthC", "u_mouthR", "u_mouthRot", "u_mouthOpen"].map((n) => [n, gl.getUniformLocation(this.program, n)]));
     this.posBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.positions.byteLength, gl.DYNAMIC_DRAW);
@@ -663,6 +702,18 @@ export class MeshCompositor {
   /** True when the whole head is switched on AND this photo has a head mask: then the ring around the face is drawn too. */
   get headActive() { return this.head && this.maskTex !== null && this.photoRing !== null; }
 
+  _uploadMask(mask, unit = 2) {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, mask.width, mask.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, mask.data);   // the photo's head mask
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    setSampling(gl);
+    return tex;
+  }
+
   /**
    * The photo's head mask ({ width, height, data } of one byte per pixel, from head.js headMask) or null to forget it.
    * It is the PHOTO that was cut into classes, once; no camera frame is involved.
@@ -671,13 +722,7 @@ export class MeshCompositor {
     const gl = this.gl;
     if (this.maskTex) { gl.deleteTexture(this.maskTex); this.maskTex = null; }
     if (!mask) return;
-    this.maskTex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, mask.width, mask.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, mask.data);   // the photo's head mask
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    setSampling(gl);
+    this.maskTex = this._uploadMask(mask, 2);
   }
 
   /** Whole head on or off (it only shows once a head mask is set). */
@@ -788,24 +833,28 @@ export class MeshCompositor {
   // --- Stage 3: photos at several angles. Only the FACE layer is drawn from an angle photo; the head ring, hair and body keep the
   // front photo. Each angle photo keeps its texture on the graphics card, so switching between them uploads nothing. -------------------
 
-  /** Adds an angle photo (an image and its face landmarks) and returns its id. Throws, changing nothing, for an unusable photo. */
-  addAngle(image, photoLandmarks) {
+  /** Adds an angle photo (an image, its face landmarks, and optional head mask for whole-head angle crossfade) and returns its id. */
+  addAngle(image, photoLandmarks, headMask = null) {
     if (!this.photo) throw new Error("choose a front photo first");
     const p = this._measurePhoto(image, photoLandmarks);
     const gl = this.gl;
-    const uv = new Float32Array(HEAD_VERTEX_COUNT * 2);   // the face's 468 points; the ring is never drawn from an angle photo
+    const uv = new Float32Array(HEAD_VERTEX_COUNT * 2);
     uv.set(p.flat);
+    const ring = headMask ? ringPoints(photoLandmarks, p.aspect) : null;
+    if (ring) uv.set(ring, VERTEX_COUNT * 2);
     const uvBuffer = filled(gl, uv);
+    const maskTex = headMask && ring ? this._uploadMask(headMask, 2) : null;
     const id = `a${++this.angleCounter}`;
-    this.angles.set(id, { ...p, texture: this._uploadPhoto(image), uvBuffer });
+    this.angles.set(id, { ...p, texture: this._uploadPhoto(image), uvBuffer, maskTex });
     return id;
   }
 
-  /** Forgets one angle photo (its texture and texture coordinates). An unknown id does nothing. */
+  /** Forgets one angle photo (its texture, optional head mask, and texture coordinates). An unknown id does nothing. */
   removeAngle(id) {
     const a = this.angles.get(id);
     if (!a) return;
     this.gl.deleteTexture(a.texture); this.gl.deleteBuffer(a.uvBuffer);
+    if (a.maskTex) this.gl.deleteTexture(a.maskTex);
     this.angles.delete(id);
     if (this.faceMix && (this.faceMix.from === id || this.faceMix.to === id)) this.faceMix = null;
   }
@@ -829,13 +878,14 @@ export class MeshCompositor {
   /** The texture coordinates and the photo-side shader inputs of one photo: "" is the front photo. */
   _side(id) {
     if (id && this.angles.has(id)) return this.angles.get(id);
-    return { texture: this.photo, uvBuffer: this.uvBuffer, flat: this.photoFlat, aspect: this.photoAspect, eyes: this.photoEyes, spots: this.photoSpots, radius: this.photoRadius };
+    return { texture: this.photo, uvBuffer: this.uvBuffer, maskTex: this.maskTex, flat: this.photoFlat, aspect: this.photoAspect, eyes: this.photoEyes, spots: this.photoSpots, radius: this.photoRadius };
   }
 
   _bindSide(side) {
     const gl = this.gl;
     this.point(side.uvBuffer, this.loc.uv, 2);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, side.texture);
+    if (side.maskTex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, side.maskTex); }
     gl.uniform2f(this.uni.u_rp, side.radius[0], side.radius[1]);
     gl.uniform2fv(this.uni.u_pp, side.spots);
     gl.uniform2f(this.uni.u_eyeA, side.eyes[0], side.eyes[1]); gl.uniform2f(this.uni.u_eyeB, side.eyes[2], side.eyes[3]); gl.uniform2f(this.uni.u_eyeAsp, side.eyes[4], 1);
@@ -930,28 +980,54 @@ export class MeshCompositor {
     const lp = new Float32Array(10); SPOTS.forEach((v, i) => { lp[i * 2] = this.positions[v * 2]; lp[i * 2 + 1] = this.positions[v * 2 + 1]; });
     gl.uniform2fv(this.uni.u_lp, lp); gl.uniform2fv(this.uni.u_pp, this.photoSpots);
     gl.uniform2f(this.uni.u_eyeA, pe[0], pe[1]); gl.uniform2f(this.uni.u_eyeB, pe[2], pe[3]); gl.uniform2f(this.uni.u_eyeAsp, pe[4], 1);
+    const gaze = eyeGaze(liveLandmarks, aspect);
+    gl.uniform4f(this.uni.u_gaze, gaze.lx, gaze.ly, gaze.rx, gaze.ry);
+    gl.uniform2f(this.uni.u_eyeOpen, gaze.openL, gaze.openR);
+    const mouth = mouthOpening(liveLandmarks, aspect, this.positions);
+    gl.uniform2f(this.uni.u_mouthC, mouth.cx, mouth.cy);
+    gl.uniform2f(this.uni.u_mouthR, mouth.rx, mouth.ry);
+    gl.uniform3f(this.uni.u_mouthRot, mouth.cos, mouth.sin, aspect);
+    gl.uniform1f(this.uni.u_mouthOpen, this.look.keep ? mouth.open : 0);
     const triangles = TRIANGLE_COUNT + (head ? RING_TRIANGLES : 0);
-    if (mix) {                                     // Stage 3: the ring from the front photo, the face from one or two photos
-      if (head) {
-        const ringOpacity = Math.min(1, opacity) * (ringFactor < 1 ? Math.max(0, ringFactor) : 1);
-        if (ringOpacity > 0.002) {
-          this._bindSide(this._side(""));
-          gl.uniform1f(this.uni.u_opacity, ringOpacity);
-          gl.drawElements(gl.TRIANGLES, RING_TRIANGLES * 3, gl.UNSIGNED_SHORT, TRIANGLE_COUNT * 6);
-        }
-      }
-      const faceOpacity = Math.min(1, opacity);
+    if (mix) {                                     // Stage 3: front or multi-angle crossfade (whole head when side photo has a head mask, else face only)
+      const fromSide = this._side(mix.from), toSide = this._side(mix.to);
       const fading = mix.from !== mix.to && mix.t < 1;
-      if (fading) {                                // the photo it leaves, fully...
-        this._bindSide(this._side(mix.from));
-        gl.uniform1f(this.uni.u_opacity, faceOpacity);
-        gl.drawElements(gl.TRIANGLES, TRIANGLE_COUNT * 3, gl.UNSIGNED_SHORT, 0);
-      }
-      const over = fading ? faceOpacity * mix.t : faceOpacity;   // ...and the photo it turns to over it, at t
-      if (over > 0.002) {
-        this._bindSide(this._side(mix.to));
-        gl.uniform1f(this.uni.u_opacity, over);
-        gl.drawElements(gl.TRIANGLES, TRIANGLE_COUNT * 3, gl.UNSIGNED_SHORT, 0);
+      const wholeAngle = head && (!fading ? Boolean(toSide.maskTex) : Boolean(fromSide.maskTex && toSide.maskTex));
+      if (wholeAngle && mix.to !== "" || (wholeAngle && fading)) {
+        const ringMul = ringFactor < 1 ? Math.max(0, ringFactor) : 1;
+        const count = (TRIANGLE_COUNT + (ringMul > 0.002 ? RING_TRIANGLES : 0)) * 3;
+        if (fading) {
+          this._bindSide(fromSide);
+          gl.uniform1f(this.uni.u_opacity, Math.min(1, opacity));
+          gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+        }
+        const over = fading ? Math.min(1, opacity) * mix.t : Math.min(1, opacity);
+        if (over > 0.002) {
+          this._bindSide(toSide);
+          gl.uniform1f(this.uni.u_opacity, over);
+          gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+        }
+      } else {
+        if (head) {
+          const ringOpacity = Math.min(1, opacity) * (ringFactor < 1 ? Math.max(0, ringFactor) : 1);
+          if (ringOpacity > 0.002) {
+            this._bindSide(this._side(""));
+            gl.uniform1f(this.uni.u_opacity, ringOpacity);
+            gl.drawElements(gl.TRIANGLES, RING_TRIANGLES * 3, gl.UNSIGNED_SHORT, TRIANGLE_COUNT * 6);
+          }
+        }
+        const faceOpacity = Math.min(1, opacity);
+        if (fading) {                                // the photo it leaves, fully...
+          this._bindSide(fromSide);
+          gl.uniform1f(this.uni.u_opacity, faceOpacity);
+          gl.drawElements(gl.TRIANGLES, TRIANGLE_COUNT * 3, gl.UNSIGNED_SHORT, 0);
+        }
+        const over = fading ? faceOpacity * mix.t : faceOpacity;   // ...and the photo it turns to over it, at t
+        if (over > 0.002) {
+          this._bindSide(toSide);
+          gl.uniform1f(this.uni.u_opacity, over);
+          gl.drawElements(gl.TRIANGLES, TRIANGLE_COUNT * 3, gl.UNSIGNED_SHORT, 0);
+        }
       }
     } else if (head && ringFactor < 1) {                  // S13e: on a turned head the ring (hair, ear, neck) fades before the face: two draws, the ring with its own opacity
       gl.drawElements(gl.TRIANGLES, TRIANGLE_COUNT * 3, gl.UNSIGNED_SHORT, 0);

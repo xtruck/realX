@@ -77,13 +77,13 @@ test("privacy: the halo block samples only the photo and its mask, never the cam
   assert.ok(!/readPixels|getImageData|toDataURL/.test(src("hairhalo.js")));
 });
 
-test("compositor and page: uniform declared and set, 0 when the head is off, slider wired, default 50%", () => {
+test("compositor and page: uniform declared and set, 0 when the head is off, slider wired, default 0%", () => {
   const c = src("compositor.js"), p = src("page.js"), h = src("facemesh.html");
   assert.ok(c.includes("uniform float u_halo;") && c.includes('"u_halo"'));
   assert.ok(c.includes("gl.uniform1f(this.uni.u_halo, head ? haloScale(this.hairHalo) : 0)"));
   assert.ok(c.includes("setHairHalo(v) { this.hairHalo = haloAmount(v); }") && c.includes("this.hairHalo = HALO.defaultAmount"));
   assert.ok(p.includes('$("hairHalo")') && p.includes("compositor.setHairHalo(") );
-  assert.ok(/id="hairHalo"[^>]*value="50"/.test(h) && HALO.defaultAmount === 0.5);
+  assert.ok(/id="hairHalo"[^>]*value="0"/.test(h) && HALO.defaultAmount === 0);
 });
 
 test("per-frame cost: no new texture upload, buffer or program for the halo", () => {

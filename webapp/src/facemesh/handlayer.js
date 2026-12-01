@@ -126,3 +126,55 @@ export function gripShapes(hands, aspect, faceWidth, extent = 1) {
   }
   return out;
 }
+
+// --- Smart eating / drinking / pinch-to-mouth occlusion -------------------------------------------------------------------------
+// When a hand approaches the mouth holding food, a utensil, or a cup (pinch between thumb 4 and index 8 / middle 12, or curled
+// grip near the mouth), reveal a soft foreground bridge from the fingertips toward the mouth so food/utensils/cups stay cleanly
+// in front of the swapped face instead of being painted over. Pure geometry, no pixel read-back.
+export const PINCH_RATIO = 0.55;
+const EAT_NEAR = 1.25;               // hand-to-mouth activation distance in face widths
+const EAT_MAX_PER_HAND = 6;
+
+/** True when thumb tip (4) is pinched close to index tip (8) or middle tip (12), as when holding food or a fork/spoon. */
+export function isPinching(hand, aspect = 1) {
+  if (!hand || hand.length < 21 || !(aspect > 0)) return false;
+  const d = (a, b) => Math.hypot((hand[a].x - hand[b].x) * aspect, hand[a].y - hand[b].y);
+  const knuckle = d(0, 9);
+  if (!Number.isFinite(knuckle) || !(knuckle > 1e-6)) return false;
+  return Math.min(d(4, 8), d(4, 12)) < knuckle * PINCH_RATIO;
+}
+
+/**
+ * Extra foreground reveal circles when a hand brings food, a utensil, or a cup near the mouth.
+ * `mouth` is [mx, my] in image heights (x already times aspect); returns { x, y, r } circles in the same units.
+ */
+export function eatingShapes(hands, mouth, aspect, faceWidth, extent = 1) {
+  if (!Array.isArray(hands) || !mouth || mouth.length < 2 || !(aspect > 0) || !(faceWidth > 0) || !(extent > 0)) return [];
+  const [mx, my] = mouth;
+  if (!Number.isFinite(mx) || !Number.isFinite(my)) return [];
+  const out = [];
+  const scale = Math.min(2, extent);
+  for (const hand of hands) {
+    if (!hand || hand.length < 21) continue;
+    const pinch = isPinching(hand, aspect);
+    const grip = isGripping(hand, aspect);
+    const tx = ((hand[4].x + hand[8].x) * 0.5) * aspect;
+    const ty = (hand[4].y + hand[8].y) * 0.5;
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) continue;
+    const dist = Math.hypot(mx - tx, my - ty);
+    if (dist > EAT_NEAR * faceWidth * scale) continue;
+    if (!pinch && !grip && dist > 0.75 * faceWidth * scale) continue;
+    // Soft bridge from the fingertips/pinch point partway toward the mouth (covers fork tip, food bite, or cup rim)
+    const reach = Math.min(dist * 0.85, 0.55 * faceWidth * scale);
+    const ux = dist > 1e-6 ? (mx - tx) / dist : 0;
+    const uy = dist > 1e-6 ? (my - ty) / dist : -1;
+    const r = (grip ? 0.28 : 0.21) * faceWidth * Math.min(1.5, scale);
+    const count = Math.min(EAT_MAX_PER_HAND, Math.max(2, Math.round(reach / Math.max(r * 0.6, 1e-4)) + 1));
+    for (let k = 0; k < count; k++) {
+      const f = count === 1 ? 0 : k / (count - 1);
+      const x = tx + ux * reach * f, y = ty + uy * reach * f;
+      if (Number.isFinite(x) && Number.isFinite(y)) out.push({ x, y, r: r * (1 - 0.18 * f) });
+    }
+  }
+  return out;
+}

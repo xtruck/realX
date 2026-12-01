@@ -18,7 +18,7 @@ import { foreheadHairShare, photoQuality } from "./photoquality.js";
 import { BODY_CLASSES, HAIR_CLASSES, glassesShare, headMask, maskUsable } from "./head.js";
 import { HairSheet, buildHairSheet, handColliders, similarity } from "./hairsim.js";
 import { buildBodyPuppet, easeJoints, jointsFromPose, smoothJoints } from "./puppet.js";
-import { gripShapes, handFans, handShapes } from "./handlayer.js";
+import { eatingShapes, gripShapes, handFans, handShapes } from "./handlayer.js";
 import { MaskConfidence, holdFactors } from "./confidence.js";
 import { StainSet, bindToPuppet, stainFans } from "./stains.js";
 import { MotionGate, freshness, headZone, seamDue, seamRate, seamTooSlow } from "./seams.js";
@@ -47,9 +47,9 @@ const presence = new FacePresence();
 const jitter = new JitterMeter();
 let handLandmarker = null, hands = [], handLast = -Infinity, handTs = 0, handMs = 0;
 Object.assign(probe, { smooth: true, shown: false, opacity: 0, cover: 0, jitterRaw: 0, jitterSmooth: 0, hands: "off", handMs: 0 });
-const HAND_EVERY_MS_TOP = 50;   // while "Show my hands on top" is on (S10c)
-const HAND_EVERY_MS = 100;   // the hand model costs about as much as the face model, so it looks only every few frames
-const HAND_IDLE_MS = 500;    // ...and when no hand has been seen it looks even less often (cadence gating): measured at about 26-29 ms a call on the UHD 620
+const HAND_EVERY_MS_TOP = 110;  // while "Show my hands on top" is on (time-sliced off-frame to preserve FPS)
+const HAND_EVERY_MS = 140;      // hand model cadence when hiding face on cover
+const HAND_IDLE_MS = 600;       // back-off when no hand is in view
 
 // Step S5: the photo is drawn only under a signed consent for that exact photo, re-checked with the server about every 2 s,
 // and only while the "Virtual face" label is really on screen. If either fails the photo stops (consent) or pauses (label).
@@ -223,7 +223,7 @@ function stepHair(now, shown) {
 // Step S10, body and dress (option, off by default): the photo's shirt and arms become a puppet (puppet.js) that follows the live
 // shoulders, elbows and wrists. The photo is cut once (shared with Whole head and Hair) and run through the pose model once; the live
 // pose comes from the pose model on the video every POSE_EVERY_MS. Nothing here reads back, stores or sends the camera picture.
-const POSE_EVERY_MS = 250;   // S11k: the pose model costs about 45 ms a run on the dev laptop; the shirt follows the shoulders, which move slowly, so it is asked 4 times a second and the joints are eased in between
+const POSE_EVERY_MS = 300;   // ~3.3 Hz pose updates (time-sliced) + 30 FPS head-pinned collar lock for smooth full-body without stalling FPS
 let coverGrow = 0, bodyOn = false, puppet = null, bodyItem = null, poseLandmarker = null, poseLast = -Infinity, poseTs = 0, poseSmooth = null, poseJoints = null, poseTarget = null;
 Object.assign(probe, { body: "off", bodyPoints: 0, bodyBones: 0, poseMs: 0, bodyDrawn: 0 });
 
@@ -270,26 +270,27 @@ async function applyBody() {
     let photoPose = null;
     try { photoPose = (still.detect(item.image).landmarks || [])[0] || null; } finally { try { still.close(); } catch (e) { /* already closed */ } }
     if (!bodyOn || gallery.active !== item) return;
-    const geometry = buildBodyPuppet(mask, photoPose, w / h);
+    const geometry = buildBodyPuppet(mask, photoPose, w / h, { minVisibility: 0.3, photoFace: item.landmarks });
     if (!geometry) { probe.body = "nopose"; setStatus("No shoulders were found in this photo, so the body and clothes cannot follow you. Use a photo that shows the shoulders."); return; }
     if (!poseLandmarker) poseLandmarker = await openPoseLandmarker("VIDEO");
     if (!bodyOn || gallery.active !== item) return;
-    puppet = geometry; puppet.torsoOnly = true; bodyItem = item;   // S11j: one-piece shirt
+    puppet = geometry; puppet.torsoOnly = false; puppet.limbBlend = 0.78; bodyItem = item;   // articulated full-body skinning with anti-tear limb damping
     compositor.setBody(geometry, mask);
     Object.assign(probe, { body: "on", bodyPoints: geometry.stats.points, bodyBones: geometry.stats.bones });
-    setStatus("Body and clothes on: the shirt and sleeves of your photo follow your shoulders and arms. Look at the frames per second.");
+    setStatus(`Full-body swap active (${geometry.stats.bones} bones): torso, clothes, and limbs follow your movement in real time.`);
   } catch (err) {
     forgetBody(); probe.body = "error"; probe.lastError = String((err && err.message) || err).slice(0, 160);
     setStatus(`Body and clothes could not start: ${err && err.message ? err.message : err}`);
   }
 }
 
-// One frame of the body: the live pose (looked at every POSE_EVERY_MS, smoothed in between), then the puppet moves to it.
-function stepBody(now, shown) {
-  if (!puppet || bodyItem !== gallery.active || !compositor.bodyReady || !shown || !poseLandmarker) { compositor.setBodyPositions(null); return; }
+// One frame of the body: the live pose (time-sliced when allowModel is true), plus 30 FPS head-pinned collar tracking.
+function stepBody(now, shown, allowModel = true) {
+  if (!puppet || bodyItem !== gallery.active || !compositor.bodyReady || !shown || !poseLandmarker) { compositor.setBodyPositions(null); return false; }
   const aspect = faceCanvas.width / Math.max(1, faceCanvas.height);
-  if (now - poseLast >= POSE_EVERY_MS) {
-    poseLast = now; poseTs = Math.max(poseTs + 1, now);
+  let ranModel = false;
+  if (allowModel && now - poseLast >= POSE_EVERY_MS) {
+    poseLast = now; poseTs = Math.max(poseTs + 1, now); ranModel = true;
     const t0 = performance.now();
     let landmarks = null;
     try { landmarks = (poseLandmarker.detectForVideo(video, poseTs).landmarks || [])[0] || null; } catch (err) { landmarks = null; }
@@ -298,15 +299,20 @@ function stepBody(now, shown) {
     const s = smoothJoints(poseSmooth, jointsFromPose(landmarks, aspect), 0.6);
     poseSmooth = s.state; poseTarget = s.joints;
   }
-  poseJoints = poseTarget ? easeJoints(poseJoints, poseTarget, 0.35) : null;   // every frame: a step toward the latest pose
+  poseJoints = poseTarget ? easeJoints(poseJoints, poseTarget, 0.55) : null;   // every frame: fast smooth step toward the latest pose
   // S12a: the photo's neck hangs from the live shoulders when the pose model sees them (a softer pull on the face's own middle when it does not),
   // so it stops swinging sideways with the head like a doll's neck. Numbers only: the anchor rides the same rig message, nothing new leaves the page.
   const neck = poseJoints && poseJoints.lSh && poseJoints.rSh
     ? [(poseJoints.lSh[0] + poseJoints.rSh[0]) / 2, (poseJoints.lSh[1] + poseJoints.rSh[1]) / 2] : null;
   compositor.setNeckAnchor(neck, neck ? 1 : 0.6);
-  if (!poseJoints || !puppet.update(poseJoints)) { compositor.setBodyPositions(null); compositor.setBodyHalo(null); return; }
+  const liveLm = shown.landmarks;
+  const liveHead = liveLm && liveLm.length >= 468
+    ? { chin: [liveLm[152].x * aspect, liveLm[152].y], faceW: Math.hypot((liveLm[454].x - liveLm[234].x) * aspect, liveLm[454].y - liveLm[234].y) }
+    : null;
+  if (!puppet.update(poseJoints, liveHead)) { compositor.setBodyPositions(null); compositor.setBodyHalo(null); return ranModel; }
   compositor.setBodyPositions(puppet.pos, aspect);
   compositor.setBodyHalo(coverGrow > 0 ? puppet.halo(coverGrow) : null, aspect);     // S10e: a slightly bigger copy underneath hides your own clothes' edges
+  return ranModel;
 }
 
 // Step S10c, your hands on top (option, off by default): the photo's sleeves are drawn over your live body, which would cover your hands
@@ -320,10 +326,15 @@ function stepLiveHands(shown) {
   const aspect = faceCanvas.width / Math.max(1, faceCanvas.height);
   const live = shown.landmarks;
   const faceWidth = Math.hypot((live[454].x - live[234].x) * aspect, live[454].y - live[234].y);
+  const faceH = Math.max(Math.abs(live[152].y - live[10].y), 1e-4);
+  const mouthOpen = Math.abs(live[14].y - live[13].y) / faceH > 0.018;
+  const mouth = [((live[13].x + live[14].x) * 0.5) * aspect, (live[13].y + live[14].y) * 0.5];
   const circles = handShapes(hands, aspect, faceWidth, handReach);
-  const grip = gripShapes(hands, aspect, faceWidth, gripReach);    // a guess about a curled hand's object: stretches along the knuckle line
-  probe.handCircles = circles.length; probe.gripCircles = grip.length;
-  compositor.setLiveHands(handFans(circles.concat(grip), aspect));
+  const grip = gripShapes(hands, aspect, faceWidth, gripReach);
+  // Only bridge food/utensils toward the mouth when actually opening the mouth to eat/drink (prevents collar blobs when resting a hand on the chin)
+  const eating = mouthOpen ? eatingShapes(hands, mouth, aspect, faceWidth, gripReach) : [];
+  probe.handCircles = circles.length; probe.gripCircles = grip.length + eating.length;
+  compositor.setLiveHands(handFans(circles.concat(grip, eating), aspect));
 }
 
 // Step S10g, spills, stains and eating (needs "Body and clothes", because the stains stick to the shirt): a button spills something on
@@ -513,8 +524,12 @@ function addAnglePhoto(file) {
       settleFlow();                                // the question changed the page's state: back to the photo on screen
       if (!agreed) { setStatus("The side photo is not used: no consent was given."); return; }
       if (!anglesOn || gallery.active !== item) return;   // the user moved on while we asked
-      const slot = compositor.addAngle(image, faces[0]);
-      item.angles.push({ name: file.name, sha, client, image, landmarks: faces[0], yaw, url, slot });
+      let angleMask = null;
+      if (headOn) {
+        try { angleMask = await cutHead({ image, landmarks: faces[0] }) || null; } catch (e) { angleMask = null; }
+      }
+      const slot = compositor.addAngle(image, faces[0], angleMask);
+      item.angles.push({ name: file.name, sha, client, image, landmarks: faces[0], headMask: angleMask, yaw, url, slot });
       kept = true;
       renderAngles();
       setStatus(`Side photo added (turned about ${Math.round(Math.abs(yaw))}°). It is drawn when you turn your head that way.`);
@@ -606,20 +621,19 @@ async function openHandLandmarker() {
   throw lastErr;
 }
 
-// How much of the face a hand covers, from the hand model run every HAND_EVERY_MS (the last result is reused in between).
-function coverNow(now, rawLandmarks) {
-  // Fast while a hand is in view (faster still while the hands are drawn, so the shape keeps up). With no hand in view it backs off to
-  // HAND_IDLE_MS, unless the cover option needs a quick answer: a hand can then enter the picture up to HAND_IDLE_MS before it is noticed.
+// How much of the face a hand covers, from the hand model run every HAND_EVERY_MS (time-sliced when allowModel is true).
+function coverNow(now, rawLandmarks, allowModel = true) {
   const every = hands.length > 0 ? (liveHandsOn ? HAND_EVERY_MS_TOP : HAND_EVERY_MS) : (look.hideHands ? HAND_EVERY_MS : HAND_IDLE_MS);
-  if (now - handLast >= every) {
-    handLast = now; handTs = Math.max(handTs + 1, now); probe.handPolls = (probe.handPolls || 0) + 1;
+  let ran = false;
+  if (allowModel && now - handLast >= every) {
+    handLast = now; handTs = Math.max(handTs + 1, now); probe.handPolls = (probe.handPolls || 0) + 1; ran = true;
     const t0 = performance.now();
     try { hands = handLandmarker.detectForVideo(video, handTs).landmarks || []; } catch (err) { hands = []; }
     const took = performance.now() - t0;
     handMs = handMs ? 0.8 * handMs + 0.2 * took : took;
     probe.handMs = handMs;
   }
-  return handCover(rawLandmarks ? faceBox(rawLandmarks) : presence.lastBox, hands);
+  return { cover: handCover(rawLandmarks ? faceBox(rawLandmarks) : presence.lastBox, hands), ran };
 }
 
 function closeHands() {
@@ -732,7 +746,7 @@ function makeActive(item) {
   Object.assign(probe, { photo: "ready", consent: "active", endedReason: "", record: consent.record });
   view.wire = false; $("wire").setAttribute("aria-pressed", "false");
   anglePicker.reset();                              // Stage 3: setPhoto() forgot the textures of side photos; this photo's own come back
-  for (const a of item.angles || []) a.slot = compositor.addAngle(a.image, a.landmarks);
+  for (const a of item.angles || []) a.slot = compositor.addAngle(a.image, a.landmarks, a.headMask || null);
   renderAngles();
   syncGallery();
   if (headOn) applyHead();                          // a new photo has no head mask until it has been cut
@@ -997,7 +1011,7 @@ function draw(landmarks) {
 }
 
 const maskConf = new MaskConfidence();   // S13e
-let lastDet = null, prevDet = null, skipNext = false;
+let lastDet = null, prevDet = null, skipBudget = 0;
 const SKIP_ABOVE_MS = 28;
 function frame() {
   if (stopped) return;
@@ -1007,16 +1021,15 @@ function frame() {
     lastTs = Math.max(lastTs + 1, now);            // MediaPipe wants strictly increasing timestamps
     const took0 = performance.now();
     let landmarks = null;
-    // S11n: when one detection takes longer than SKIP_ABOVE_MS (slow laptop), every second camera frame reuses the face from its last two
-    // detections, moved on by their motion: about 30 frames a second instead of 20, at the price of one frame of guesswork.
-    const guess = skipNext && detectMs > SKIP_ABOVE_MS && lastDet && prevDet ? extrapolateLandmarks(prevDet.l, prevDet.t, lastDet.l, lastDet.t, now) : null;
-    if (guess) { landmarks = guess; skipNext = false; probe.skipped = (probe.skipped || 0) + 1; }
+    // Adaptive extrapolation: on integrated-GPU laptops (detectMs > 28 ms), interpolate 1 frame (> 50 ms: up to 2 frames) between detections for smooth 25-30 FPS
+    const guess = skipBudget > 0 && detectMs > SKIP_ABOVE_MS && lastDet && prevDet ? extrapolateLandmarks(prevDet.l, prevDet.t, lastDet.l, lastDet.t, now, 1.2) : null;
+    if (guess) { landmarks = guess; skipBudget--; probe.skipped = (probe.skipped || 0) + 1; }
     else {
       try {
         const result = landmarker.detectForVideo(video, lastTs);
         landmarks = result.faceLandmarks && result.faceLandmarks[0] ? result.faceLandmarks[0] : null;
       } catch (err) { setStatus(`Tracking error: ${err.message}`); }
-      if (landmarks) { prevDet = lastDet; lastDet = { l: landmarks, t: now }; skipNext = true; } else { prevDet = null; lastDet = null; skipNext = false; }
+      if (landmarks) { prevDet = lastDet; lastDet = { l: landmarks, t: now }; skipBudget = detectMs > 50 ? 2 : 1; } else { prevDet = null; lastDet = null; skipBudget = 0; }
     }
     const took = guess ? detectMs : performance.now() - took0;   // a skipped frame did not run the model: it does not change the model's measured time
     detectMs = detectMs ? 0.8 * detectMs + 0.2 * took : took;
@@ -1024,10 +1037,12 @@ function frame() {
     probe.frames++; probe.found += landmarks ? 1 : 0; probe.detectMs = detectMs;
     if (landmarks) probe.box = faceBox(landmarks);   // where the face is, as fractions of the frame: four numbers
     if (measure) { measure.ms.push(took); measure.found += landmarks ? 1 : 0; measure.times.push(now); }
-    // What is drawn is the steadied face (smoothed, held for a moment when lost, faded when covered), not the raw detection.
-    const handsWanted = handLandmarker && (look.hideHands || hairOn || liveHandsOn || messyEating || stains.count > 0);   // the hair and hands options read the same hand model as the cover option
-    const handCoverNow = handsWanted ? coverNow(now, landmarks) : 0;
-    const cover = look.hideHands ? handCoverNow : 0;
+    // Time-sliced model scheduler: on slow laptops (detectMs > 28 ms), run Pose/Hand on extrapolated off-frames so we never stack 2+ heavy GPU models into one frame!
+    let modelBudget = !guess && detectMs > SKIP_ABOVE_MS ? 0 : 1;
+    const handsWanted = handLandmarker && (look.hideHands || hairOn || liveHandsOn || messyEating || stains.count > 0);
+    const handRes = handsWanted ? coverNow(now, landmarks, modelBudget > 0) : { cover: 0, ran: false };
+    if (handRes.ran) modelBudget = 0;
+    const cover = look.hideHands ? handRes.cover : 0;
     const shown = presence.update(landmarks, now, cover);
     jitter.mark(landmarks, shown && shown.landmarks);
     Object.assign(probe, { shown: shown !== null, opacity: shown ? shown.opacity : 0, cover, jitterRaw: jitter.raw, jitterSmooth: jitter.smooth });
@@ -1046,7 +1061,7 @@ function frame() {
       else {
         stepLiveHands(shown);                      // your own hands, drawn over everything (S10c)
         stepStains(now, shown);                    // spills and stains on the shirt (S10g)
-        if (bodyOn) stepBody(now, shown);          // the body and dress for this frame (drawn first, behind the hair and the face)
+        if (bodyOn && stepBody(now, shown, modelBudget > 0)) modelBudget = 0;   // time-sliced body tracking + 30 FPS head-pinned collar
         if (hairOn) stepHair(now, shown);          // the hair sheet for this frame (drawn behind the face by the compositor)
         compositor.setSoftEdges(softOn ? 1 : 0);   // S13f: model-free soft edge along the mesh outline
         stepSeams(now, shown);                     // S13c: clean the seams between the photo's head and the live one
@@ -1105,6 +1120,7 @@ function startMeasure() {
   setTimeout(finishMeasure, MEASURE_MS);
 }
 
+let lowFpsStreak = 0;
 function updateHud() {
   const r = stats.read();
   probe.fps = r.fps; probe.foundPct = r.foundPct; probe.delegate = delegate;
@@ -1120,6 +1136,57 @@ function updateHud() {
   if (!r.fps) { fpsGate.textContent = "measuring"; fpsGate.className = ""; }
   else if (r.fps >= GATE_FPS) { fpsGate.textContent = `${GATE_FPS} fps gate: OK`; fpsGate.className = "ok"; }
   else { fpsGate.textContent = `${GATE_FPS} fps gate: not met`; fpsGate.className = "bad"; }
+  // Adaptive CPU/iGPU FPS Governor: keeps live video calls smooth without an NVIDIA GPU
+  if (r.fps > 0 && probe.drawn > 0) {
+    if (r.fps < 18) {
+      lowFpsStreak++;
+      if (lowFpsStreak >= 6) {
+        lowFpsStreak = 0;
+        const lookEl = $("webcamLook");
+        if (lookEl && Number(lookEl.value) > 20) {
+          lookEl.value = "10";
+          lookEl.dispatchEvent(new Event("input", { bubbles: true }));
+          showToast("FPS Governor: reduced shader grain taps to keep video smooth");
+        }
+      }
+    } else {
+      lowFpsStreak = Math.max(0, lowFpsStreak - 1);
+    }
+  }
+}
+
+function applyPreset(mode, buttonEl = null) {
+  document.querySelectorAll(".preset-pill").forEach((p) => p.classList.remove("active"));
+  if (buttonEl) buttonEl.classList.add("active");
+  const setVal = (id, val) => {
+    const el = $(id);
+    if (!el) return;
+    el.value = String(val);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const setBtn = (id, active) => {
+    const el = $(id);
+    if (el && (el.getAttribute("aria-pressed") === "true") !== active) el.click();
+  };
+  if (mode === "fullbody") {
+    setVal("match", 100); setVal("webcamLook", 20); setVal("shape", 75); setVal("hold", 100); setVal("mouthPatch", 55);
+    setVal("hairHalo", 0); setVal("coverClothes", 0); setVal("handReach", 85); setVal("gripReach", 50);
+    setBtn("headBtn", true); setBtn("bodyBtn", true); setBtn("handsTop", true); setBtn("skinBtn", true);
+    setBtn("softBtn", false); setBtn("seamBtn", false); setBtn("smooth", true); setBtn("keepFace", true); setBtn("eyesBtn", false);
+    showToast("Full Body Photoreal: crisp whole head, head-locked clothes, hands & mouth cutout (no halo).");
+  } else if (mode === "turbo") {
+    setVal("match", 85); setVal("webcamLook", 0); setVal("hold", 85); setVal("mouthPatch", 50); setVal("hairHalo", 0); setVal("coverClothes", 0);
+    setBtn("smooth", true); setBtn("seamBtn", false); setBtn("softBtn", false);
+    showToast("Turbo 30+ FPS: minimal shader taps for older CPUs & integrated GPUs.");
+  } else if (mode === "meeting") {
+    setVal("match", 100); setVal("webcamLook", 20); setVal("mouthPatch", 55); setVal("hairHalo", 0); setVal("coverClothes", 0);
+    setBtn("headBtn", true); setBtn("softBtn", false); setBtn("seamBtn", false); setBtn("smooth", true); setBtn("keepFace", true);
+    showToast("Clean Video Call: crisp head & relighting with zero halo.");
+  } else if (mode === "balanced") {
+    setVal("match", 100); setVal("webcamLook", 30); setVal("shape", 70); setVal("hold", 100); setVal("mouthPatch", 55); setVal("hairHalo", 0); setVal("coverClothes", 0);
+    setBtn("headBtn", true); setBtn("softBtn", false); setBtn("seamBtn", false); setBtn("smooth", true); setBtn("keepFace", true);
+    showToast("Face & Hair Balanced: fast high-realism profile.");
+  }
 }
 
 function wireControls() {
@@ -1341,6 +1408,27 @@ function wireControls() {
       setStatus(`The hand model could not start: ${err && err.message ? err.message : err}`);
     } finally { button.disabled = false; }
   });
+  document.querySelectorAll(".preset-pill[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => applyPreset(btn.dataset.preset, btn));
+  });
+  const bindQuick = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+  bindQuick("qbPhoto", () => $("photoBtn").click());
+  bindQuick("qbFullBody", () => applyPreset("fullbody", document.querySelector(".preset-pill[data-preset='fullbody']")));
+  bindQuick("qbEyes", () => $("eyesBtn").click());
+  bindQuick("qbMirror", () => $("mirror").click());
+  bindQuick("qbTurbo", () => applyPreset("turbo", document.querySelector(".preset-pill[data-preset='turbo']")));
+  const toggleStage = () => {
+    const on = document.body.classList.toggle("stage-only");
+    const btn = $("stageOnlyBtn");
+    if (btn) btn.setAttribute("aria-pressed", String(on));
+    if (on) showToast("Clean OBS Stage active — press Esc to show controls again");
+  };
+  bindQuick("stageOnlyBtn", toggleStage);
+  bindQuick("qbStage", toggleStage);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.body.classList.contains("stage-only")) toggleStage();
+  });
+  if (new URLSearchParams(location.search).get("stage") === "1") document.body.classList.add("stage-only");
 }
 
 async function main() {

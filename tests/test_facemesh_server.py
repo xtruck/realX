@@ -72,3 +72,13 @@ def test_first_visit_from_a_link_swaps_the_token_for_a_cookie(srv):
 def test_the_page_cannot_be_asked_to_use_the_microphone(srv):
     _, h, _ = get(srv, "/facemesh?mic=1")
     assert "microphone=()" in h["permissions-policy"]
+
+
+def test_root_serves_photoreal_studio_and_avatars_are_removed(srv):
+    status, h, body = get(srv, "/")
+    assert status == 200 and h["content-type"].startswith("text/html")
+    assert b"/facemesh.bundle.js" in body
+    assert b"/avatar" not in body
+    assert get(srv, "/avatar")[0] == 404
+    assert get(srv, "/avatar/model.vrm")[0] == 404
+    assert get(srv, "/dock")[0] == 404

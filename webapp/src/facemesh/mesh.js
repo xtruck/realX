@@ -191,13 +191,14 @@ export function extrapolateLandmarks(a, ta, b, tb, now, maxAhead = 1.5) {
 // the effect fades out by itself.
 export const STABLE_POINTS = [33, 133, 362, 263, 168, 6, 1, 4, 10, 152, 234, 454, 61, 291];   // eye corners, nose bridge and tip, forehead, chin, face sides, mouth corners
 const OUTER_LIPS = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
+const MOUTH_SURROUND = [57, 43, 106, 182, 83, 18, 313, 406, 335, 273, 287, 410, 322, 391, 393, 164, 167, 165, 92, 186];
 const BROWS = [70, 63, 105, 66, 107, 55, 65, 52, 53, 46, 300, 293, 334, 296, 336, 285, 295, 282, 283, 276];
 
-/** One weight per mesh point: 1 = take the photo's shape, 0 = stay live. */
+/** One weight per mesh point: 1 = take the photo's shape, 0 = stay live. Both inner and outer lips stay 100% live so opening the mouth never folds or stretches the lips. */
 export function shapeWeights() {
   const w = new Float32Array(VERTEX_COUNT).fill(1);
-  for (const v of [...LEFT_EYE, ...RIGHT_EYE, ...INNER_LIPS]) w[v] = 0;
-  for (const v of OUTER_LIPS) w[v] = 0.35;
+  for (const v of [...LEFT_EYE, ...RIGHT_EYE, ...INNER_LIPS, ...OUTER_LIPS]) w[v] = 0;
+  for (const v of MOUTH_SURROUND) w[v] = 0.25;
   for (const v of BROWS) w[v] = 0.4;
   return w;
 }
@@ -253,12 +254,81 @@ export function blendShape(live, photo, liveAspect, photoAspect, amount, weights
   const t = Math.min(1, Math.max(0, (d - free) / (giveUp - free)));
   const k = amount * (1 - t * t * (3 - 2 * t));
   if (!(k > 0)) return 0;
+  // Release lower-jaw shape pull dynamically when the live mouth opens so talking, laughing, and eating never crush the chin upward into the lips
+  const faceH = live[2 * 152 + 1] - live[2 * 10 + 1];
+  const mouthGap = faceH > 1e-4 ? Math.max(0, live[2 * 14 + 1] - live[2 * 13 + 1]) / faceH : 0;
+  const jawOpen = Math.min(1, Math.max(0, (mouthGap - 0.025) / 0.065));
+  const upperLipY = live[2 * 13 + 1];
   for (let i = 0; i < VERTEX_COUNT; i++) {
-    const w = k * weights[i];
+    let w = k * weights[i];
     if (w === 0) continue;
+    if (jawOpen > 0 && live[2 * i + 1] > upperLipY) w *= 1 - 0.85 * jawOpen;
     const px = photo[2 * i] * photoAspect - fit.pc[0], py = photo[2 * i + 1] - fit.pc[1];
     const ax = (fit.re * px - fit.im * py + fit.lc[0]) / liveAspect, ay = fit.im * px + fit.re * py + fit.lc[1];
     live[2 * i] += w * (ax - live[2 * i]); live[2 * i + 1] += w * (ay - live[2 * i + 1]);
   }
   return k;
+}
+
+/**
+ * Exact live inner-mouth opening in normalised screen coordinates from the drawn mesh positions (or landmarks):
+ * { cx, cy, rx, ry, cos, sin, open }. Supports head roll (cos, sin) so the shader's parabolic almond cutout
+ * fits the anatomical lip opening cleanly to the corners without clipping the lips or stretching teeth.
+ */
+export function mouthOpening(landmarks, aspect = 1, drawnPositions = null) {
+  const closed = { cx: 0.5, cy: 0.5, rx: 0.01, ry: 0.005, cos: 1, sin: 0, open: 0 };
+  if (!landmarks || landmarks.length < VERTEX_COUNT || !(aspect > 0)) return closed;
+  const pt = (i) => (drawnPositions && drawnPositions.length >= VERTEX_COUNT * 2
+    ? { x: drawnPositions[2 * i], y: drawnPositions[2 * i + 1] }
+    : landmarks[i]);
+  const top = pt(13), bot = pt(14), left = pt(78), right = pt(308);
+  const headTop = pt(10), chin = pt(152);
+  if (!top || !bot || !left || !right || !headTop || !chin) return closed;
+  const faceH = Math.max(Math.hypot((chin.x - headTop.x) * aspect, chin.y - headTop.y), 1e-4);
+  const gap = Math.hypot((bot.x - top.x) * aspect, bot.y - top.y);
+  const t = Math.min(1, Math.max(0, (gap / faceH - 0.012) / 0.026));
+  const open = t * t * (3 - 2 * t);
+  const cx = (left.x + right.x + top.x + bot.x) * 0.25;
+  const cy = (top.y + bot.y) * 0.5;
+  const dx = (right.x - left.x) * aspect, dy = right.y - left.y;
+  const span = Math.max(Math.hypot(dx, dy), 1e-4);
+  const cos = dx / span, sin = dy / span;
+  const rx = Math.max(span * 0.43, 0.002);
+  const ry = Math.max(gap * 0.46, 0.001);
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rx) || !Number.isFinite(ry)) return closed;
+  return { cx, cy, rx, ry, cos, sin, open };
+}
+
+/**
+ * Live iris gaze offset and eyelid openness from MediaPipe's 478 landmarks (468 mesh + 10 iris points).
+ * Returns { lx, ly, rx, ry, openL, openR }: gaze offsets clamped to [-0.35, 0.35] of eye width/height,
+ * and openness in [0, 1] (0 = blinked shut, 1 = open). Pure numbers; safe defaults when irises are absent.
+ */
+export function eyeGaze(landmarks, aspect = 1) {
+  const neutral = { lx: 0, ly: 0, rx: 0, ry: 0, openL: 1, openR: 1 };
+  if (!landmarks || landmarks.length < VERTEX_COUNT || !(aspect > 0)) return neutral;
+  const measureEye = (outerIdx, innerIdx, topIdx, botIdx, irisIdx) => {
+    const o = landmarks[outerIdx], n = landmarks[innerIdx], t = landmarks[topIdx], b = landmarks[botIdx];
+    if (!o || !n || !t || !b) return { gx: 0, gy: 0, open: 1 };
+    const cx = (o.x + n.x) * 0.5 * aspect, cy = (o.y + n.y) * 0.5;
+    const ew = Math.hypot((n.x - o.x) * aspect, n.y - o.y);
+    if (!(ew > 1e-5)) return { gx: 0, gy: 0, open: 1 };
+    const eh = Math.hypot((t.x - b.x) * aspect, t.y - b.y);
+    const open = Math.min(1, Math.max(0, (eh / ew - 0.08) / 0.18));
+    let gx = 0, gy = 0;
+    if (landmarks.length >= 478 && landmarks[irisIdx]) {
+      const ir = landmarks[irisIdx];
+      const dx = (ir.x * aspect - cx) / ew;
+      const dy = (ir.y - cy) / Math.max(ew * 0.45, 1e-5);
+      if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 0.7 && Math.abs(dy) < 1.2) {
+        gx = Math.max(-0.35, Math.min(0.35, dx));
+        gy = Math.max(-0.30, Math.min(0.30, dy));
+      }
+    }
+    return { gx, gy, open };
+  };
+  // MediaPipe right eye (viewer's left): 33/133 corners, 159/145 lids, iris 468; left eye: 362/263 corners, 386/374 lids, iris 473
+  const right = measureEye(33, 133, 159, 145, 468);
+  const left = measureEye(362, 263, 386, 374, 473);
+  return { lx: right.gx, ly: right.gy, rx: left.gx, ry: left.gy, openL: right.open, openR: left.open };
 }
