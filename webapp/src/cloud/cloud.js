@@ -591,6 +591,25 @@ async function terminateRunpodPod() {
   }
 }
 
+const SAVED_POD_URL_KEY = "realx.cloud.podUrl";
+const SAVED_POD_TOKEN_KEY = "realx.cloud.podToken";
+
+function loadSavedCloudCreds() {
+  try {
+    const savedUrl = localStorage.getItem(SAVED_POD_URL_KEY) || "";
+    const savedTok = localStorage.getItem(SAVED_POD_TOKEN_KEY) || "";
+    if (savedUrl && !$("podUrl").value) $("podUrl").value = savedUrl;
+    if (savedTok && !$("podToken").value) $("podToken").value = savedTok;
+  } catch { /* private mode */ }
+}
+
+function saveCloudCreds() {
+  try {
+    localStorage.setItem(SAVED_POD_URL_KEY, ($("podUrl").value || "").trim());
+    localStorage.setItem(SAVED_POD_TOKEN_KEY, ($("podToken").value || "").trim());
+  } catch { /* private mode */ }
+}
+
 function wireUi() {
   $("checkBtn").addEventListener("click", checkPod);
   $("photoBtn").addEventListener("click", () => $("photoFile").click());
@@ -615,7 +634,9 @@ function wireUi() {
   $("rentTier").addEventListener("change", refreshRentalQuote);
   $("rentMinutes").addEventListener("change", refreshRentalQuote);
   $("engineSelect").addEventListener("change", refreshEngineInfo);
-  $("podUrl").addEventListener("input", () => { podChecked = false; refreshReadiness(); });
+  $("podUrl").addEventListener("input", () => { podChecked = false; saveCloudCreds(); refreshReadiness(); });
+  $("podToken").addEventListener("input", saveCloudCreds);
+  loadSavedCloudCreds();
   $("consentPhoto").addEventListener("change", refreshReadiness);
   $("consentCloud").addEventListener("change", refreshReadiness);
   $("copyCmdBtn").addEventListener("click", async () => {
