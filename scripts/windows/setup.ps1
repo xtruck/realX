@@ -21,12 +21,12 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 $startMenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'realX'
 $defaultVenv = Join-Path $env:LOCALAPPDATA 'realX\venv'
 
-function Make-Shortcut([string]$Path, [string]$Target, [string]$Args, [string]$Desc) {
-  if ($DryRun) { Write-Host "[dry-run] shortcut: $Path -> $Target $Args"; return }
+function Make-Shortcut([string]$Path, [string]$Target, [string]$Arguments, [string]$Desc) {   # not "$Args": that name is a built-in variable and comes out empty
+  if ($DryRun) { Write-Host "[dry-run] shortcut: $Path -> $Target $Arguments"; return }
   $sh = New-Object -ComObject WScript.Shell
   $s = $sh.CreateShortcut($Path)
   $s.TargetPath = $Target
-  $s.Arguments = $Args
+  $s.Arguments = $Arguments
   $s.WorkingDirectory = $here
   $s.WindowStyle = 7
   $s.Description = $Desc

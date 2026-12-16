@@ -94,3 +94,21 @@ The `/facemesh` page can draw a photo of the user on their live face. It does so
 photo's hash, and pauses when the "Virtual face" label is hidden. Those are checks in the page itself: they keep an honest page
 honest, not a lock against someone who edits it, and the label is not yet part of the pixels realX sends out (that is for the
 output stage before any virtual camera). Details and limits: `FACEMESH.md`.
+
+## Cloud GPU (rented pod): what the server enforces and what it cannot
+
+The rented GPU server (`cloud_gpu/`) produces the pictures, so its own limits matter more than the page's:
+
+- **Every output frame is marked on the pod, before it leaves.** `CloudPipeline.process_frame` is the one place the WebRTC, WebSocket and
+  single-frame paths all go through; it stamps a repeated "AI-GENERATED" pattern over the whole picture and burns the
+  "AI-generated virtual face | Cloud GPU" badge into a corner. Neither can be switched off by a request. Limit: someone who
+  owns the pod can edit the code and remove them, and a crop can remove the corner badge (not the repeated pattern).
+- **No consent hash, no reference photo.** `POST /api/reference` refuses a photo unless it comes with the SHA-256 of that exact
+  photo (`consent_sha256`) and the bytes match it. Limit: the pod cannot check the signature of the page's consent record
+  (the signing key stays on the user's computer), so this binds the request to one photo, it does not prove the person agreed.
+  The signed consent, the expiry and the "Virtual face" label guard are enforced by the local page before it sends anything.
+- **Access token on every route**, compared in constant time; CORS only for localhost origins. The pod URL and token typed into
+  `/cloud` are remembered in the browser's local storage on that computer so a restart does not lose them.
+- **Rental guards (`src/realx/cloud_rental.py`):** realX refuses to rent a GPU that is too small for the chosen engine, and refuses
+  EditaLive (Academic Research Only) unless `REALX_ALLOW_ACADEMIC_ENGINES=1` is set for private research. The RunPod key is used for
+  the request and never stored or logged.

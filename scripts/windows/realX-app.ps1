@@ -2,7 +2,7 @@
   realX as an app: double-click realX-app.cmd (or the desktop shortcut made by -Shortcut).
 
   What it does, in order:
-    1. finds realx.exe (REALX_EXE, then ..\..\.venv, then D:\realx-venv, then PATH);
+    1. finds realx.exe (REALX_EXE, then ..\..\.venv, then %LOCALAPPDATA%\realX\venv, then D:\realx-venv, then PATH);
     2. refuses to start if the port is already taken (another realX is running);
     3. starts the studio on 127.0.0.1 only, hidden, with a fresh random access token for this run;
     4. waits until the server answers, then opens it in an Edge "app" window (no tabs, no address bar);

@@ -31,7 +31,7 @@ image = (
         "pip install --no-cache-dir torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cu121",
         "git clone --depth 1 https://github.com/GVCLab/PersonaLive.git /workspace/engines/PersonaLive",
         "sed -i 's/mediapipe==0.10.11/mediapipe==0.10.21/g' /workspace/engines/PersonaLive/requirements_base.txt && pip install --no-cache-dir -r /workspace/engines/PersonaLive/requirements_base.txt",
-        "pip install --no-cache-dir fastapi>=0.115.0 'uvicorn[standard]>=0.32.0' websockets>=13.0 python-multipart>=0.0.12 pydantic>=2.9.0 opencv-python-headless>=4.9.0 'numpy>=1.26.0,<2.0' Pillow>=10.0.0 huggingface_hub>=0.25.0 spandrel>=0.4.1",
+        "pip install --no-cache-dir 'fastapi>=0.115.0' 'uvicorn[standard]>=0.32.0' 'websockets>=13.0' 'python-multipart>=0.0.12' 'pydantic>=2.9.0' 'opencv-python-headless>=4.9.0' 'numpy>=1.26.0,<2.0' 'Pillow>=10.0.0' 'huggingface_hub>=0.25.0' 'spandrel>=0.4.1'",  # quoted: an unquoted >= is a shell redirect
         "mkdir -p /workspace/weights/upscaler",
         "curl -fL --retry 3 https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth -o /workspace/weights/upscaler/realesr-general-x4v3.pth",
     )

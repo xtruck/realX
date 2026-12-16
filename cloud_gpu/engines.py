@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import functools
 import hashlib
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -129,7 +131,36 @@ def probe_gpu() -> GPUInfo:
     return GPUInfo(available=False, name="CPU (no NVIDIA GPU detected)", vram_total_gb=0.0, vram_used_gb=0.0, cuda_version="none")
 
 
-def burn_disclosure_badge(frame: np.ndarray, text: str = "Virtual face | Cloud H100") -> np.ndarray:
+WATERMARK_TEXT = "AI-GENERATED"
+
+
+@functools.lru_cache(maxsize=4)
+def _watermark_mask(h: int, w: int) -> np.ndarray:
+    """A tiled, staggered "AI-GENERATED" text pattern covering the whole frame (255 on the letters); cached per size."""
+    mask = np.zeros((h, w), dtype=np.uint8)
+    scale = max(0.5, min(2.4, w / 1280.0 * 0.8))
+    thickness = max(1, int(round(scale * 1.6)))
+    (tw, th), base = cv2.getTextSize(WATERMARK_TEXT, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
+    step_x, step_y = int(tw * 2.2), int((th + base) * 5)
+    for row, y in enumerate(range(th + 10, h, step_y)):
+        for x in range(-(step_x // 2) * (row % 2), w, step_x):
+            cv2.putText(mask, WATERMARK_TEXT, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, 255, thickness, cv2.LINE_AA)
+    return (mask > 96).astype(np.uint8) * 255
+
+
+def burn_watermark(frame: np.ndarray) -> np.ndarray:
+    """Stamp a faint, repeated "AI-GENERATED" pattern over the whole picture, so cropping the badge corner does not remove it.
+
+    Two colour bits are flipped on the letters' pixels (one vectorised OpenCV call), which changes the value by 16 to 48
+    whatever the background is, so the pattern shows on dark and bright areas alike and costs a few milliseconds at 4K.
+    """
+    h, w = frame.shape[:2]
+    out = frame.copy()
+    cv2.bitwise_xor(frame, (48, 48, 48, 0), dst=out, mask=_watermark_mask(h, w))
+    return out
+
+
+def burn_disclosure_badge(frame: np.ndarray, text: str = "AI-generated virtual face | Cloud GPU") -> np.ndarray:
     """Burn a non-removable semi-transparent disclosure badge into the bottom-left pixels of every frame."""
     h, w = frame.shape[:2]
     scale = max(0.45, min(1.8, w / 1280.0 * 0.65))
@@ -730,7 +761,11 @@ class CloudPipeline:
         if not raw or len(raw) > MAX_REFERENCE_BYTES:
             raise ValueError(f"reference image must be 1..{MAX_REFERENCE_BYTES} bytes")
         digest = hashlib.sha256(raw).hexdigest()
-        if expected_sha256 and digest != expected_sha256.lower().strip():
+        claimed = (expected_sha256 or "").lower().strip()
+        # No consent hash, no reference photo: the page issues a consent record for one exact photo and sends its hash.
+        if not re.fullmatch(r"[0-9a-f]{64}", claimed):
+            raise ValueError("a consent SHA-256 for this exact photo is required (consent_sha256); nothing was loaded")
+        if digest != claimed:
             raise ValueError("reference image SHA-256 does not match the signed consent hash")
         arr = np.frombuffer(raw, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -761,7 +796,9 @@ class CloudPipeline:
             out = self.engine.infer_frame(frame_bgr)
             out = self.upscaler.upscale(out, self.resolution)
             res_tag = self.resolution.upper()
-            out = burn_disclosure_badge(out, f"Virtual face | Cloud H100 ({res_tag})")
+            # the mark is applied here, the one place every output path (WebRTC, WebSocket, single frame) goes through
+            out = burn_watermark(out)
+            out = burn_disclosure_badge(out, f"AI-generated virtual face | Cloud GPU ({res_tag})")
             dt_ms = (time.perf_counter() - t0) * 1000.0
             self.infer_ms = dt_ms if self.infer_ms == 0.0 else (0.8 * self.infer_ms + 0.2 * dt_ms)
             self._frames += 1

@@ -18,7 +18,7 @@ WizardStyle=modern
 Source: "..\..\dist\realx\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\realX Studio"; Filename: "msedge.exe"; Parameters: "--app=http://127.0.0.1:8765"
+Name: "{group}\realX Studio"; Filename: "{app}\realx.exe"; Parameters: "serve"
 Name: "{autodesktop}\realX Studio"; Filename: "{app}\realx.exe"; Parameters: "serve"
 Name: "{group}\Uninstall realX Studio"; Filename: "{uninstallexe}"
 

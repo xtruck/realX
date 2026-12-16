@@ -25,6 +25,7 @@ from engines import (  # noqa: E402
     RESOLUTIONS,
     Upscaler,
     burn_disclosure_badge,
+    burn_watermark,
 )
 
 TOKEN = "cloud-h100-route-token-0123456789"
@@ -268,3 +269,25 @@ def test_selftest_h100_cli_passes_at_4k_loopback():
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "3840x2160" in proc.stdout and "PASS:" in proc.stdout
+
+
+def test_reference_photo_needs_a_consent_hash_and_every_frame_carries_badge_and_watermark():
+    pipe = CloudPipeline(engine_id="loopback", resolution="720p", upscaler_mode="lanczos")
+    ok, enc = cv2.imencode(".png", np.full((96, 96, 3), (30, 90, 160), dtype=np.uint8))
+    assert ok
+    raw = enc.tobytes()
+
+    # without the consent hash for this exact photo nothing is loaded (empty, malformed, or someone else's hash)
+    for bad in ("", "abc", "z" * 64, None):
+        with pytest.raises(ValueError, match="consent"):
+            pipe.set_reference_bytes(raw, expected_sha256=bad)
+    assert pipe.health()["has_reference_photo"] is False
+    pipe.set_reference_bytes(raw, expected_sha256=hashlib.sha256(raw).hexdigest())
+
+    # the watermark reaches the middle of the picture, away from the badge corner, and cannot be skipped by process_frame
+    frame = np.full((360, 640, 3), (60, 60, 60), dtype=np.uint8)
+    marked = burn_watermark(frame)
+    assert marked.shape == frame.shape and (marked != frame).any(axis=2).mean() > 0.01
+    top = pipe.process_frame(frame)[:360]
+    plain = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_LANCZOS4)[:360]
+    assert np.abs(top.astype(int) - plain.astype(int)).mean() > 0.2, "watermark missing from the upper half of the frame"

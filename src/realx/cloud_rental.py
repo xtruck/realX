@@ -166,6 +166,10 @@ def _offline_active() -> bool:
     return os.environ.get("REALX_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _academic_ok() -> bool:
+    return os.environ.get("REALX_ALLOW_ACADEMIC_ENGINES", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _default_post_json(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
@@ -202,6 +206,18 @@ def provision_runpod_pod(
         raise ValueError(f"unknown cloud engine: {engine_id}")
 
     tier = GPU_CATALOG[tier_id]
+    engine = CLOUD_ENGINES[engine_id]
+    # Guards that cost real money if they are missing: the server, not only the page, refuses a rental that cannot work
+    # (a GPU too small for the engine) or that the licence does not allow (EditaLive is Academic Research Only).
+    if tier.vram_gb < engine["min_vram_gb"]:
+        raise ValueError(
+            f"{engine['label']} needs ~{engine['min_vram_gb']} GB VRAM; {tier.name} has {tier.vram_gb} GB. Nothing was rented."
+        )
+    if not engine["commercial_ok"] and not _academic_ok():
+        raise ValueError(
+            "EditaLive is Academic Research Only and is not rented from realX by default. "
+            "Use PersonaLive (Apache-2.0), or set REALX_ALLOW_ACADEMIC_ENGINES=1 for private research use. Nothing was rented."
+        )
     safe_name = re.sub(r"[^A-Za-z0-9_-]", "-", (pod_name or "realx-cloud-gpu"))[:48] or "realx-cloud-gpu"
     cloud_token = secrets.token_urlsafe(24)
     query = """

@@ -116,3 +116,25 @@ def test_provision_route_rejects_missing_key_or_offline(srv, monkeypatch):
     st, err = _req(srv, "POST", "/api/cloud/provision", {"api_key": "rpa_valid_enough_12345", "tier_id": "rtx4090-24gb"})
     assert st == 400
     assert "REALX_OFFLINE" in err["error"]
+
+
+def test_provision_refuses_a_gpu_too_small_or_a_non_commercial_engine_before_any_call(monkeypatch):
+    calls: list[str] = []
+
+    def fake_post(url: str, headers: dict, payload: dict) -> dict:
+        calls.append(url)
+        return {"data": {"podFindAndDeployOnDemand": {"id": "pod_abc12345", "desiredStatus": "RUNNING"}}}
+
+    key = "rpa_test_key_1234567890"
+    monkeypatch.delenv("REALX_ALLOW_ACADEMIC_ENGINES", raising=False)
+    # 24 GB card, engine needing 48 GB: refused, nothing rented
+    with pytest.raises(ValueError, match="VRAM"):
+        cloud_rental.provision_runpod_pod(api_key=key, tier_id="rtx4090-24gb", engine_id="editalive", post_json=fake_post)
+    # big enough card, but the licence is Academic Research Only: refused unless explicitly allowed
+    with pytest.raises(ValueError, match="Academic Research Only"):
+        cloud_rental.provision_runpod_pod(api_key=key, tier_id="h100-80gb", engine_id="editalive", post_json=fake_post)
+    assert calls == []
+
+    monkeypatch.setenv("REALX_ALLOW_ACADEMIC_ENGINES", "1")
+    res = cloud_rental.provision_runpod_pod(api_key=key, tier_id="h100-80gb", engine_id="editalive", post_json=fake_post)
+    assert res["pod_id"] == "pod_abc12345" and len(calls) == 1
