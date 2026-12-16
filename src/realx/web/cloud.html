@@ -3,75 +3,99 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>realX • Cloud NVIDIA H100 Full-Body 4K Studio</title>
+<title>realX • Cloud GPU 4K Studio</title>
 <style>
   :root {
-    --bg-base: #090c14;
-    --bg-surface: #101625;
-    --bg-card: #161e31;
-    --border-subtle: #25304a;
+    --bg-base: #070a12;
+    --bg-surface: #0e1424;
+    --bg-card: #131b2e;
+    --bg-elev: #1a243d;
+    --border-subtle: #24314f;
+    --border-strong: #364974;
     --primary: #3b82f6;
     --primary-grad: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
-    --danger: #ef4444;
     --ok: #10b981;
+    --warn: #f59e0b;
+    --danger: #ef4444;
     --text-main: #f8fafc;
     --text-muted: #94a3b8;
-    --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 16px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 18px;
     color-scheme: dark;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-variant-numeric: tabular-nums;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html, body { margin: 0; min-height: 100vh; background: var(--bg-base); color: var(--text-main); line-height: 1.5; }
-  main { max-width: 1120px; margin: 0 auto; padding: 22px 20px 60px; }
+  html, body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top right, #111a33 0%, var(--bg-base) 55%); color: var(--text-main); line-height: 1.5; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 64px; }
 
-  .header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border-subtle); padding-bottom: 14px; margin-bottom: 18px; }
+  .header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; border-bottom: 1px solid var(--border-subtle); padding-bottom: 14px; margin-bottom: 18px; }
   .brand { display: flex; align-items: center; gap: 10px; }
-  .pill { background: var(--primary-grad); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: var(--radius-sm); text-transform: uppercase; letter-spacing: 0.05em; }
-  h1 { margin: 0; font-size: 1.25rem; font-weight: 700; }
-  nav { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .nav-btn { color: var(--text-muted); text-decoration: none; font-size: 13px; font-weight: 500; padding: 7px 13px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-surface); cursor: pointer; }
+  .pill { background: var(--primary-grad); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.06em; }
+  h1 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
+  nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .nav-btn { color: var(--text-muted); text-decoration: none; font-size: 13px; font-weight: 500; padding: 7px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-surface); cursor: pointer; transition: border-color 0.15s, color 0.15s; }
   .nav-btn:hover { color: #fff; border-color: var(--primary); }
+  .nav-btn[aria-pressed="true"] { color: #fff; border-color: var(--ok); background: rgba(16, 185, 129, 0.14); }
 
-  #wrap { position: relative; border-radius: var(--radius-lg); background: #000; overflow: hidden; box-shadow: 0 20px 44px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-subtle); margin-bottom: 16px; }
-  #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #05070d; overflow: hidden; }
+  #wrap { position: relative; border-radius: var(--radius-lg); background: #000; overflow: hidden; box-shadow: 0 24px 52px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle); margin-bottom: 14px; }
+  #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: radial-gradient(circle at center, #0c1326 0%, #05070d 75%); overflow: hidden; }
   #stage.mirror #remoteVideo, #stage.mirror #fallbackImg { transform: scaleX(-1); }
-  #remoteVideo, #fallbackImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-  #localCam { position: absolute; right: 14px; top: 14px; width: 176px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.25); background: #111; z-index: 4; }
+  #remoteVideo, #fallbackImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+  #localCam { position: absolute; right: 14px; top: 14px; width: 184px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.28); background: #111; z-index: 4; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5); }
   #badge { position: absolute; right: 14px; bottom: 14px; background: rgba(10, 13, 20, 0.88); color: #fff; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16); z-index: 6; }
-  #livePill { position: absolute; left: 14px; top: 14px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: var(--radius-sm); z-index: 6; letter-spacing: 0.05em; }
-  #toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(16, 22, 37, 0.94); border: 1px solid var(--border-subtle); color: #fff; font-size: 13px; padding: 7px 14px; border-radius: 999px; z-index: 8; }
+  #livePill { position: absolute; left: 14px; top: 14px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; padding: 5px 11px; border-radius: 999px; z-index: 6; letter-spacing: 0.06em; }
+  #toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(16, 22, 37, 0.95); border: 1px solid var(--border-strong); color: #fff; font-size: 13px; padding: 7px 14px; border-radius: 999px; z-index: 8; }
 
-  .hud { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .step { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-muted); }
+  .step-dot { width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 11px; background: var(--bg-elev); color: var(--text-muted); flex-shrink: 0; }
+  .step.done { border-color: rgba(16, 185, 129, 0.5); color: #d1fae5; }
+  .step.done .step-dot { background: var(--ok); color: #052e16; }
+
+  .hud { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 18px; }
   .hud div { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px 12px; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .hud b { display: block; color: #fff; font-size: 14px; margin-top: 3px; text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 18px; }
-  .card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 16px; }
-  .card h2 { margin: 0 0 12px; font-size: 14px; color: #fff; }
-  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; font-size: 12px; color: var(--text-muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-bottom: 18px; }
+  .card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { margin: 0 0 2px; font-size: 15px; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg-elev); color: #93c5fd; border: 1px solid var(--border-subtle); }
+  .tag.ok { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+  .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-muted); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   input[type="text"], input[type="password"], input[type="url"], select { background: var(--bg-surface); color: #fff; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 13px; width: 100%; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
-  button { background: var(--bg-surface); color: #fff; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--primary); }
+  input:focus, select:focus { outline: none; border-color: var(--primary); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button, .link-btn { background: var(--bg-surface); color: #fff; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover:not(:disabled), .link-btn:hover { border-color: var(--primary); }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn-primary { background: var(--primary-grad); border: 0; }
   .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.5); color: #fecaca; }
 
-  .check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; cursor: pointer; }
+  .quote-box { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; }
+  .quote-price { font-size: 16px; font-weight: 700; color: #6ee7b7; }
+  .cmd-box { background: #070a12; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: #cbd5e1; word-break: break-all; }
+  .warn-banner { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; }
+
+  .check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--text-muted); cursor: pointer; }
   .check input { margin-top: 3px; }
-  #photoPreview { max-height: 96px; border-radius: 8px; border: 1px solid var(--border-subtle); margin-top: 8px; }
-  #status { font-size: 13px; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px 14px; margin: 0; }
+  #photoPreview { max-height: 96px; border-radius: 8px; border: 1px solid var(--border-subtle); align-self: flex-start; }
+  #status { font-size: 13px; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 11px 14px; margin: 0; }
   #status[data-kind="ok"] { border-color: rgba(16, 185, 129, 0.5); color: #a7f3d0; }
   #status[data-kind="err"] { border-color: rgba(239, 68, 68, 0.5); color: #fecaca; }
-  details { margin-top: 10px; font-size: 12px; color: var(--text-muted); }
-  summary { cursor: pointer; color: #cbd5e1; margin-bottom: 8px; }
+  details { font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+  summary { cursor: pointer; color: #cbd5e1; font-weight: 600; margin-bottom: 8px; }
+
+  @media (max-width: 720px) {
+    .stepper { grid-template-columns: 1fr; }
+    .field-row { grid-template-columns: 1fr; }
+  }
 
   body.stage-only main { max-width: none; padding: 0; }
-  body.stage-only .header, body.stage-only .hud, body.stage-only .grid, body.stage-only #status, body.stage-only #localCam { display: none !important; }
+  body.stage-only .header, body.stage-only .stepper, body.stage-only .hud, body.stage-only .grid, body.stage-only #status, body.stage-only #localCam { display: none !important; }
   body.stage-only #wrap { margin: 0; border-radius: 0; box-shadow: none; height: 100vh; }
   body.stage-only #stage { height: 100vh; aspect-ratio: auto; }
 </style>
@@ -80,11 +104,12 @@
 <main>
   <header class="header">
     <div class="brand">
-      <span class="pill">Cloud H100 • 4K</span>
-      <h1>realX Cloud NVIDIA H100 Live Studio</h1>
+      <span class="pill">Cloud GPU • 4K</span>
+      <h1>realX Cloud Live Studio</h1>
     </div>
     <nav>
-      <a class="nav-btn" href="/">💻 Local No-GPU Mode</a>
+      <a class="nav-btn" href="/">💻 Local Studio</a>
+      <button id="pipBtn" class="nav-btn" type="button" aria-pressed="true">📷 PiP Cam</button>
       <button id="mirrorBtn" class="nav-btn" type="button" aria-pressed="false">🪞 Mirror</button>
       <button id="stageOnlyBtn" class="nav-btn" type="button" aria-pressed="false">📡 Clean OBS Stage</button>
       <button id="vcamBtn" class="nav-btn" type="button" aria-pressed="false" title="Send the GPU picture to a virtual camera for Zoom, Meet, Teams, WhatsApp or OBS (needs OBS Studio and pyvirtualcam). Shows a visible label; black while the stream is paused.">🎥 Virtual camera (Zoom/Meet)</button>
@@ -96,10 +121,16 @@
       <video id="remoteVideo" autoplay playsinline muted aria-label="H100 neural output video"></video>
       <img id="fallbackImg" alt="H100 output frame" hidden>
       <video id="localCam" autoplay playsinline muted aria-label="Local webcam preview"></video>
-      <div id="livePill" hidden>LIVE H100</div>
-      <div id="badge" hidden>Virtual face: Cloud H100 live stream</div>
+      <div id="livePill" hidden>LIVE CLOUD</div>
+      <div id="badge" hidden>Virtual face: Cloud GPU live stream</div>
       <div id="toast" role="status" hidden></div>
     </div>
+  </div>
+
+  <div class="stepper" aria-label="Studio readiness steps">
+    <div id="step1" class="step"><span class="step-dot">1</span><span>Rent or Connect GPU Pod</span></div>
+    <div id="step2" class="step"><span class="step-dot">2</span><span>Choose Engine &amp; Photo</span></div>
+    <div id="step3" class="step"><span class="step-dot">3</span><span>Confirm Consent &amp; Go Live</span></div>
   </div>
 
   <div class="hud" role="status">
@@ -109,13 +140,64 @@
     <div>Infer (ms)<b id="hudLatency">-</b></div>
     <div>Network RTT<b id="hudRtt">-</b></div>
     <div>Resolution<b id="hudRes">4K</b></div>
-    <div>Engine<b id="hudEngine">editalive</b></div>
+    <div>Engine<b id="hudEngine">personalive</b></div>
   </div>
 
   <div class="grid">
     <section class="card">
-      <h2>1. Connect Your Rented NVIDIA H100 Pod</h2>
-      <label class="field">Pod URL (RunPod HTTPS or local test http://127.0.0.1:8766)
+      <h2>1. Rent &amp; Connect Cloud GPU <span class="tag ok">Direct Billing</span></h2>
+
+      <div class="field-row">
+        <label class="field">GPU Tier
+          <select id="rentTier">
+            <option value="rtx4090-24gb" selected>RTX 4090 (24 GB) • ~$0.44/h</option>
+            <option value="h100-80gb">NVIDIA H100 (80 GB) • ~$1.99/h</option>
+            <option value="loopback-cpu">Local Loopback Test • $0.00/h</option>
+          </select>
+        </label>
+        <label class="field">Session Length
+          <select id="rentMinutes">
+            <option value="15" selected>15 min (Quick test)</option>
+            <option value="60">1 hour</option>
+            <option value="120">2 hours</option>
+            <option value="240">4 hours</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="quote-box">
+        <div>
+          <div style="color:#fff;font-weight:600;" id="quoteLabel">RTX 4090 • 15 min estimate</div>
+          <div style="color:var(--text-muted);font-size:11px;">Paid directly to your GPU provider (no markup)</div>
+        </div>
+        <div class="quote-price" id="rentQuote">~$0.11</div>
+      </div>
+
+      <div class="row">
+        <a class="link-btn" href="https://www.runpod.io/console/gpu-cloud" target="_blank" rel="noopener noreferrer">⚡ Rent on RunPod</a>
+        <a class="link-btn" href="https://cloud.vast.ai/" target="_blank" rel="noopener noreferrer">💠 Rent on Vast.ai</a>
+        <a class="link-btn" href="https://www.runpod.io/console/user/billing" target="_blank" rel="noopener noreferrer">💳 Billing</a>
+      </div>
+
+      <details>
+        <summary>1-Click Launch via RunPod API Key (RAM-only, never saved)</summary>
+        <label class="field">RunPod API Key
+          <input id="runpodKey" type="password" placeholder="rpa_... (kept in memory only)">
+        </label>
+        <div class="row" style="margin-top:8px;">
+          <button id="rentBtn" class="btn-primary" type="button">🚀 Rent &amp; Launch Pod</button>
+          <button id="terminatePodBtn" class="btn-danger" type="button" hidden>🛑 Terminate Pod</button>
+        </div>
+        <div id="activePodInfo" style="font-size:11px;margin-top:6px;" hidden></div>
+      </details>
+
+      <div class="field">
+        <span>Pod Setup Command (paste in Pod terminal)</span>
+        <div class="cmd-box" id="bootstrapCmd">cd /workspace && git clone https://github.com/xtruck/realX.git && cd /workspace/realX && bash cloud_gpu/setup_h100.sh --engine personalive && /workspace/start_h100.sh</div>
+        <div class="row"><button id="copyCmdBtn" type="button">📋 Copy Setup Command</button></div>
+      </div>
+
+      <label class="field">Pod URL (RunPod HTTPS or local http://127.0.0.1:8766)
         <input id="podUrl" type="url" placeholder="https://your-pod-id-8765.proxy.runpod.net">
       </label>
       <label class="field">Pod Access Token (printed by /workspace/start_h100.sh)
@@ -129,10 +211,10 @@
         </select>
       </label>
       <div class="row">
-        <button id="checkBtn" type="button">Check H100 Pod</button>
+        <button id="checkBtn" type="button">Check GPU Pod</button>
       </div>
       <details>
-        <summary>Optional TURN Relay (only if behind a strict university/corporate firewall)</summary>
+        <summary>Optional TURN Relay (strict corporate/university firewalls)</summary>
         <label class="field">TURN URL<input id="turnUrl" type="text" placeholder="turn:turn.cloudflare.com:3478?transport=tcp"></label>
         <label class="field">TURN Username<input id="turnUser" type="text"></label>
         <label class="field">TURN Credential<input id="turnPass" type="password"></label>
@@ -140,24 +222,25 @@
     </section>
 
     <section class="card">
-      <h2>2. Neural Engine &amp; 4K Resolution</h2>
+      <h2>2. Neural Engine &amp; 4K Resolution <span class="tag ok" id="engineLicenseTag">Apache-2.0</span></h2>
       <label class="field">Model Engine
         <select id="engineSelect">
-          <option value="editalive" selected>EditaLive 14B — Full-Body Causal Streaming (H100)</option>
-          <option value="personalive">PersonaLive — Fast Portrait / Upper-Body (Apache-2.0)</option>
-          <option value="loopback">Loopback Test — Zero-GPU Connection Check</option>
+          <option value="personalive" selected>PersonaLive — Fast Portrait / Upper-Body (Apache-2.0, ~12 GB)</option>
+          <option value="editalive">EditaLive 14B — Full-Body Causal Streaming (Academic Only, H100)</option>
+          <option value="loopback">Loopback Test — Zero-GPU Connection Check (MIT)</option>
         </select>
       </label>
+      <div id="engineWarn" class="warn-banner" hidden>EditaLive is Academic Research Only (~48 GB+ VRAM). Use PersonaLive (Apache-2.0) for public or commercial streams.</div>
       <label class="field">Output Resolution
         <select id="resSelect">
           <option value="720p">720p (1280×720 — Lowest Latency)</option>
           <option value="1080p">1080p (1920×1080 — Smooth for Zoom / Meet / Teams)</option>
-          <option value="4k" selected>4K (3840×2160 — Real-ESRGAN Compact 4× FP16 on H100)</option>
+          <option value="4k" selected>4K (3840×2160 — Real-ESRGAN Compact 4× FP16)</option>
         </select>
       </label>
       <label class="field">Upscaler
         <select id="upscalerSelect">
-          <option value="auto" selected>Auto (Real-ESRGAN Compact 4× FP16 on H100, else Lanczos)</option>
+          <option value="auto" selected>Auto (Real-ESRGAN Compact 4× FP16 on GPU, else Lanczos)</option>
           <option value="realesrgan">Real-ESRGAN Compact 4× Neural Upscaler (FP16)</option>
           <option value="lanczos">Fast Lanczos</option>
           <option value="none">Native Model Resolution</option>
@@ -172,27 +255,25 @@
     </section>
 
     <section class="card">
-      <h2>3. Consented Photo &amp; Live Call Stream</h2>
-      <div class="row" style="margin-top: 0; margin-bottom: 8px;">
+      <h2>3. Consented Photo &amp; Live Stream <span class="tag">Provenance</span></h2>
+      <div class="row">
         <button id="photoBtn" type="button">Choose Reference Photo</button>
         <input id="photoFile" type="file" accept="image/*" hidden>
       </div>
       <div id="photoName" style="font-size: 12px; color: var(--text-muted);">No photo selected yet.</div>
       <img id="photoPreview" alt="Selected reference photo preview" hidden>
-      <div style="margin-top: 12px;">
-        <label class="check"><input id="consentPhoto" type="checkbox"> I confirm this photo is of me (or a person who signed consent) and will not be passed off as an unlabelled real appearance.</label>
-        <label class="check"><input id="consentCloud" type="checkbox"> I opt in to stream my live webcam over encrypted WebRTC to the GPU pod I rent and control (RAM/VRAM only, never stored, Virtual label kept).</label>
-        <label class="field">Session Consent Duration
-          <select id="consentHours">
-            <option value="1">1 hour</option>
-            <option value="2" selected>2 hours</option>
-            <option value="4">4 hours</option>
-            <option value="12">12 hours</option>
-          </select>
-        </label>
-      </div>
+      <label class="check"><input id="consentPhoto" type="checkbox"> I confirm this photo is of me (or a person who signed consent) and will not be passed off as an unlabelled real appearance.</label>
+      <label class="check"><input id="consentCloud" type="checkbox"> I opt in to stream my live webcam over encrypted transport to the GPU pod I rent and control (RAM/VRAM only, never stored, Virtual label kept).</label>
+      <label class="field">Session Consent Duration
+        <select id="consentHours">
+          <option value="1">1 hour</option>
+          <option value="2" selected>2 hours</option>
+          <option value="4">4 hours</option>
+          <option value="12">12 hours</option>
+        </select>
+      </label>
       <div class="row">
-        <button id="startBtn" class="btn-primary" type="button">🚀 Start Live H100 Stream</button>
+        <button id="startBtn" class="btn-primary" type="button">🚀 Start Live GPU Stream</button>
         <button id="stopBtn" class="btn-danger" type="button" disabled>Stop &amp; Wipe GPU</button>
       </div>
     </section>

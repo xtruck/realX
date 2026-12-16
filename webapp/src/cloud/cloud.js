@@ -3,7 +3,7 @@ import { openCameraStream } from "../camera.js";
 import { ConsentClient, sha256Hex } from "../facemesh/consent.js";
 import { labelProblem, readLabel } from "../facemesh/guard.js";
 import { VcamSink, explainVcam } from "../facemesh/vcam.js";
-import { buildIceServers, normalizePodUrl, podWsUrl, resolveStreamMode, validateCloudConsent } from "./protocol.js";
+import { buildIceServers, buildPodBootstrapCommand, estimateGpuCost, evaluateCloudReadiness, normalizePodUrl, podWsUrl, resolveStreamMode, validateCloudConsent } from "./protocol.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,6 +27,8 @@ let wsLoopActive = false;
 let lastHealth = null;
 let streamActive = false;
 let vcamPump = null;
+let podChecked = false;
+let activePodId = "";
 // Virtual camera for Zoom/Meet/Teams/WhatsApp/OBS: off until the user starts it. Only the finished GPU picture goes in,
 // and only while the stream is live and the label guard passes (the same gates that decide what is visible on screen).
 const vcam = new VcamSink({ onStop: (why) => { endVcamPump(); syncVcamButton(); setStatus(`Virtual camera off: ${why}.`, "err"); } });
@@ -35,7 +37,7 @@ const probe = (window.__cloud = {
   state: "idle",
   connected: false,
   mode: "none",
-  engine: "editalive",
+  engine: "personalive",
   resolution: "4k",
   upscaler: "-",
   gpu: "-",
@@ -147,6 +149,8 @@ async function checkPod() {
     probe.rttMs = rtt;
     $("hudRtt").textContent = `${rtt} ms`;
     renderHealth(h);
+    podChecked = true;
+    refreshReadiness();
     const transport = h.ws_ready ? "WSS 4K + WebRTC" : (h.webrtc_ready ? "WebRTC" : "HTTP fallback");
     setStatus(`Connected to ${h.gpu.name} — ${h.engine_detail} | Upscaler: ${h.upscaler_backend || "lanczos"} (RTT ${rtt} ms, ${transport}).`, "ok");
     showToast(`Pod online: ${h.gpu.name}`);
@@ -479,6 +483,114 @@ async function stopStream(reason = "Session stopped: connection closed, GPU VRAM
   showToast("Stopped & wiped GPU session");
 }
 
+function refreshRentalQuote() {
+  const tierId = $("rentTier").value;
+  const mins = Number($("rentMinutes").value || 15);
+  const q = estimateGpuCost(tierId, mins);
+  if (!q.ok) return;
+  const label = mins >= 60 ? `${mins / 60}h` : `${mins} min`;
+  $("quoteLabel").textContent = `${q.tierName} • ${label} estimate`;
+  $("rentQuote").textContent = q.usd === 0 ? "$0.00" : `~$${q.usd.toFixed(2)}`;
+}
+
+function refreshEngineInfo() {
+  const eng = $("engineSelect").value;
+  $("hudEngine").textContent = eng;
+  $("bootstrapCmd").textContent = buildPodBootstrapCommand(eng);
+  const tag = $("engineLicenseTag");
+  const warn = $("engineWarn");
+  if (eng === "editalive") {
+    tag.textContent = "Academic Only";
+    tag.classList.remove("ok");
+    warn.hidden = false;
+  } else if (eng === "loopback") {
+    tag.textContent = "MIT • Free";
+    tag.classList.add("ok");
+    warn.hidden = true;
+  } else {
+    tag.textContent = "Apache-2.0";
+    tag.classList.add("ok");
+    warn.hidden = true;
+  }
+}
+
+function refreshReadiness() {
+  const podUrlValid = normalizePodUrl($("podUrl").value).ok;
+  const r = evaluateCloudReadiness({
+    podUrlValid,
+    podChecked,
+    hasPhoto: Boolean(selectedFile && selectedSha),
+    photoConsent: $("consentPhoto").checked,
+    cloudConsent: $("consentCloud").checked,
+  });
+  $("step1").classList.toggle("done", r.stepConnect);
+  $("step2").classList.toggle("done", r.stepPhoto);
+  $("step3").classList.toggle("done", r.stepConsent);
+}
+
+async function rentRunpodPod() {
+  const apiKey = ($("runpodKey").value || "").trim();
+  const tierId = $("rentTier").value;
+  const engine = $("engineSelect").value;
+  if (!apiKey) {
+    setStatus("Paste your RunPod API key first (kept in memory only).", "err");
+    return;
+  }
+  $("rentBtn").disabled = true;
+  setStatus("Provisioning RunPod GPU pod...");
+  try {
+    const resp = await fetch("/api/cloud/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey, tier_id: tierId, engine }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || data.detail || `${resp.status}`);
+    activePodId = data.pod_id;
+    $("podUrl").value = data.pod_url;
+    $("podToken").value = data.cloud_token;
+    podChecked = false;
+    $("terminatePodBtn").hidden = false;
+    const info = $("activePodInfo");
+    info.textContent = `Active Pod ${data.pod_id} (${data.gpu}) — run the Setup Command inside the pod terminal, then click Check GPU Pod.`;
+    info.hidden = false;
+    refreshReadiness();
+    setStatus(`Pod ${data.pod_id} created! Paste the Setup Command in your pod terminal, then click Check GPU Pod.`, "ok");
+    showToast(`Pod ${data.pod_id} launched`);
+  } catch (err) {
+    setStatus(`Could not launch pod: ${err && err.message ? err.message : err}`, "err");
+  } finally {
+    $("rentBtn").disabled = false;
+  }
+}
+
+async function terminateRunpodPod() {
+  const apiKey = ($("runpodKey").value || "").trim();
+  if (!apiKey || !activePodId) {
+    setStatus("RunPod API key and active pod ID are required to terminate.", "err");
+    return;
+  }
+  $("terminatePodBtn").disabled = true;
+  try {
+    const resp = await fetch("/api/cloud/terminate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey, pod_id: activePodId }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || data.detail || `${resp.status}`);
+    setStatus(`Pod ${activePodId} terminated — billing stopped.`, "ok");
+    showToast("Pod terminated");
+    activePodId = "";
+    $("terminatePodBtn").hidden = true;
+    $("activePodInfo").hidden = true;
+  } catch (err) {
+    setStatus(`Could not terminate pod: ${err && err.message ? err.message : err}`, "err");
+  } finally {
+    $("terminatePodBtn").disabled = false;
+  }
+}
+
 function wireUi() {
   $("checkBtn").addEventListener("click", checkPod);
   $("photoBtn").addEventListener("click", () => $("photoFile").click());
@@ -492,8 +604,34 @@ function wireUi() {
     const thumb = $("photoPreview");
     thumb.src = URL.createObjectURL(f);
     thumb.hidden = false;
-    setStatus("Reference photo ready. Confirm the consent checkboxes and click Start Live H100 Stream.");
+    refreshReadiness();
+    setStatus("Reference photo ready. Confirm the consent checkboxes and click Start Live GPU Stream.");
   });
+  $("pipBtn").addEventListener("click", (e) => {
+    const show = localVideo.hidden;
+    localVideo.hidden = !show;
+    e.currentTarget.setAttribute("aria-pressed", String(show));
+  });
+  $("rentTier").addEventListener("change", refreshRentalQuote);
+  $("rentMinutes").addEventListener("change", refreshRentalQuote);
+  $("engineSelect").addEventListener("change", refreshEngineInfo);
+  $("podUrl").addEventListener("input", () => { podChecked = false; refreshReadiness(); });
+  $("consentPhoto").addEventListener("change", refreshReadiness);
+  $("consentCloud").addEventListener("change", refreshReadiness);
+  $("copyCmdBtn").addEventListener("click", async () => {
+    const cmd = $("bootstrapCmd").textContent || "";
+    try {
+      await navigator.clipboard.writeText(cmd);
+      showToast("Setup command copied to clipboard");
+    } catch {
+      setStatus("Select and copy the setup command manually.", "err");
+    }
+  });
+  $("rentBtn").addEventListener("click", rentRunpodPod);
+  $("terminatePodBtn").addEventListener("click", terminateRunpodPod);
+  refreshRentalQuote();
+  refreshEngineInfo();
+  refreshReadiness();
   $("startBtn").addEventListener("click", startStream);
   $("vcamBtn").addEventListener("click", toggleVcam);
   $("stopBtn").addEventListener("click", () => stopStream());

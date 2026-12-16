@@ -95,3 +95,42 @@ export function resolveStreamMode(health, podUrl = "", preferred = "auto") {
   if (wsReady) return "wss";
   return "http-frames";
 }
+
+export const GPU_TIERS = {
+  "rtx4090-24gb": { id: "rtx4090-24gb", name: "NVIDIA RTX 4090 (24 GB)", vramGb: 24, hourlyUsd: 0.44 },
+  "h100-80gb": { id: "h100-80gb", name: "NVIDIA H100 (80 GB)", vramGb: 80, hourlyUsd: 1.99 },
+  "loopback-cpu": { id: "loopback-cpu", name: "Local Loopback Test (Free)", vramGb: 0, hourlyUsd: 0 },
+};
+
+/** Estimates the session cost in USD for a rented GPU tier and duration in minutes. */
+export function estimateGpuCost(tierId, minutes) {
+  const tier = GPU_TIERS[tierId];
+  if (!tier) return { ok: false, usd: 0, reason: "Unknown GPU tier" };
+  const mins = Number(minutes);
+  if (!Number.isFinite(mins) || mins <= 0 || mins > 1440) {
+    return { ok: false, usd: 0, reason: "Duration must be between 1 and 1440 minutes" };
+  }
+  const usd = Math.round(tier.hourlyUsd * (mins / 60) * 100) / 100;
+  return { ok: true, usd, hourlyUsd: tier.hourlyUsd, tierName: tier.name, reason: "" };
+}
+
+/** Builds the exact one-line setup command to run on a rented RunPod / Vast.ai GPU pod. */
+export function buildPodBootstrapCommand(engineId = "personalive") {
+  const safe = engineId === "editalive" || engineId === "loopback" ? engineId : "personalive";
+  return `cd /workspace && git clone https://github.com/xtruck/realX.git && cd /workspace/realX && bash cloud_gpu/setup_h100.sh --engine ${safe} && /workspace/start_h100.sh`;
+}
+
+/** Computes the 3-step studio readiness state so the UI guides the user clearly. */
+export function evaluateCloudReadiness({ podUrlValid = false, podChecked = false, hasPhoto = false, photoConsent = false, cloudConsent = false } = {}) {
+  const stepConnect = Boolean(podUrlValid && podChecked);
+  const stepPhoto = Boolean(hasPhoto);
+  const stepConsent = Boolean(photoConsent && cloudConsent);
+  const readyToStart = stepConnect && stepPhoto && stepConsent;
+  let nextHint = "Ready to start live GPU stream.";
+  if (!podUrlValid) nextHint = "Step 1: Rent a GPU pod or paste your Pod URL.";
+  else if (!podChecked) nextHint = "Step 1: Click Check Pod to verify connection.";
+  else if (!stepPhoto) nextHint = "Step 2: Choose a consented reference photo.";
+  else if (!stepConsent) nextHint = "Step 3: Tick both consent checkboxes before starting.";
+  return { stepConnect, stepPhoto, stepConsent, readyToStart, nextHint };
+}
+

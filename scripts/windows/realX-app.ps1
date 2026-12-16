@@ -14,7 +14,8 @@
 param(
   [int]$Port = 8765,
   [switch]$Check,
-  [switch]$Shortcut
+  [switch]$Shortcut,
+  [switch]$Cloud
 )
 
 $ErrorActionPreference = 'Stop'
@@ -90,7 +91,8 @@ if (-not $ready) {
 if ($Check) { Write-Host "OK: studio answered on 127.0.0.1:$Port (server $($server.Id))"; Stop-Server; exit 0 }
 
 # 5. app window
-$url = "http://127.0.0.1:$Port/?token=$token"
+$route = if ($Cloud) { '/cloud' } else { '/' }
+$url = "http://127.0.0.1:$Port$route`?token=$token"
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
   Where-Object { Test-Path $_ } | Select-Object -First 1
 try {

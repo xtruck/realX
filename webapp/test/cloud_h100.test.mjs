@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildIceServers,
+  buildPodBootstrapCommand,
+  estimateGpuCost,
+  evaluateCloudReadiness,
   isTcpOnlyProxyUrl,
   normalizePodUrl,
   podWsUrl,
@@ -73,4 +76,23 @@ test("cloud.html has strict CSP compliance (zero inline scripts or onclick handl
   assert.ok(html.includes("/cloud.bundle.js"));
   assert.ok(html.includes('id="transportSelect"') && html.includes('value="wss"'));
   assert.ok(html.includes('value="editalive"') && html.includes('value="personalive"') && html.includes('value="4k"'));
+  assert.ok(html.includes('value="personalive" selected'), "Apache-2.0 PersonaLive is the default engine");
+  assert.ok(html.includes('id="rentTier"') && html.includes('id="rentBtn"') && html.includes('id="terminatePodBtn"'));
+});
+
+test("estimateGpuCost, buildPodBootstrapCommand, and evaluateCloudReadiness work accurately", () => {
+  const q = estimateGpuCost("rtx4090-24gb", 15);
+  assert.equal(q.ok, true);
+  assert.equal(q.usd, 0.11);
+  assert.equal(estimateGpuCost("unknown", 60).ok, false);
+  assert.equal(estimateGpuCost("h100-80gb", 0).ok, false);
+
+  assert.ok(buildPodBootstrapCommand("personalive").includes("--engine personalive"));
+  assert.ok(buildPodBootstrapCommand("invalid").includes("--engine personalive"));
+
+  const r0 = evaluateCloudReadiness({ podUrlValid: false, podChecked: false, hasPhoto: false, photoConsent: false, cloudConsent: false });
+  assert.equal(r0.readyToStart, false);
+  const r1 = evaluateCloudReadiness({ podUrlValid: true, podChecked: true, hasPhoto: true, photoConsent: true, cloudConsent: true });
+  assert.equal(r1.readyToStart, true);
+  assert.equal(r1.stepConnect && r1.stepPhoto && r1.stepConsent, true);
 });

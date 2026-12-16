@@ -22,6 +22,7 @@ from importlib import resources
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from realx import __version__
+from realx import cloud_rental
 from realx import hardware
 from realx import log as rlog
 from realx.models import BLOCKED, MANIFEST, ModelError, ensure_model
@@ -510,6 +511,8 @@ def make_handler(engine: Engine, port_getter, token: str):
                 self._json(facemesh_consent.terms())
             elif path == "/api/vcam/status":
                 self._json(engine.vcam_status())
+            elif path == "/api/cloud/catalog":
+                self._json(cloud_rental.catalog_doc())
             elif path == "/api/safety":
                 self._json(
                     {
@@ -595,6 +598,33 @@ def make_handler(engine: Engine, port_getter, token: str):
                     self.send_response(204)
                     self._headers("application/json", 0)
                     self.end_headers()
+                elif parsed.path == "/api/cloud/quote":
+                    body = self._json_object()
+                    self._json(
+                        cloud_rental.quote_rental(
+                            body.get("tier_id", "rtx4090-24gb"),
+                            body.get("minutes", 60),
+                            body.get("engine", "personalive"),
+                        )
+                    )
+                elif parsed.path == "/api/cloud/provision":
+                    body = self._json_object()
+                    self._json(
+                        cloud_rental.provision_runpod_pod(
+                            api_key=body.get("api_key", ""),
+                            tier_id=body.get("tier_id", "rtx4090-24gb"),
+                            engine_id=body.get("engine", "personalive"),
+                            pod_name=body.get("pod_name", "realx-cloud-gpu"),
+                        )
+                    )
+                elif parsed.path == "/api/cloud/terminate":
+                    body = self._json_object()
+                    self._json(
+                        cloud_rental.terminate_runpod_pod(
+                            api_key=body.get("api_key", ""),
+                            pod_id=body.get("pod_id", ""),
+                        )
+                    )
                 else:
                     self._deny(404, "not found")
             except VcamNotRunning as exc:
