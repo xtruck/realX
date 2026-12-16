@@ -203,7 +203,7 @@ void main() {
     float cornerFade = 1.0 - smoothstep(0.82, 1.02, abs(mx));
     mouthHole = u_mouthOpen * cornerFade * (1.0 - smoothstep(0.70, 1.02, mDist));
     float lipRim = u_mouthOpen * cornerFade * (1.0 - smoothstep(0.95, 1.40, mDist)) * (1.0 - mouthHole);
-    colour *= mix(1.0, 0.78, lipRim);   // subtle inner-lip shadow so live mouth cavity sits naturally behind the swapped lips
+    colour *= mix(1.0, 0.9, lipRim);    // faint inner-lip shadow so the live mouth cavity sits naturally behind the swapped lips (was 0.78: the owner saw dark grey-purple lips on a real webcam)
   }
   if (u_relight > 0.0 && u_match > 0.0 && keepAmt > 0.0) {      // the kept live eyes only (mouth cutout is handled cleanly by mouthHole above)
     float eyeOnly = u_keepEyes * smoothstep(0.35, 1.0, -v_keep);
