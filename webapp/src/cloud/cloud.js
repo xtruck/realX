@@ -2,6 +2,7 @@
 import { openCameraStream } from "../camera.js";
 import { ConsentClient, sha256Hex } from "../facemesh/consent.js";
 import { labelProblem, readLabel } from "../facemesh/guard.js";
+import { VcamSink, explainVcam } from "../facemesh/vcam.js";
 import { buildIceServers, normalizePodUrl, podWsUrl, resolveStreamMode, validateCloudConsent } from "./protocol.js";
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +26,10 @@ let httpLoopActive = false;
 let wsLoopActive = false;
 let lastHealth = null;
 let streamActive = false;
+let vcamPump = null;
+// Virtual camera for Zoom/Meet/Teams/WhatsApp/OBS: off until the user starts it. Only the finished GPU picture goes in,
+// and only while the stream is live and the label guard passes (the same gates that decide what is visible on screen).
+const vcam = new VcamSink({ onStop: (why) => { endVcamPump(); syncVcamButton(); setStatus(`Virtual camera off: ${why}.`, "err"); } });
 
 const probe = (window.__cloud = {
   state: "idle",
@@ -74,6 +79,45 @@ async function podFetch(path, options = {}) {
     throw new Error(detail);
   }
   return resp;
+}
+
+// The element showing the live GPU picture, or null when nothing may leave the page.
+function outputElement() {
+  if (!streamActive || probe.label) return null;
+  if (!remoteVideo.hidden && remoteVideo.srcObject) return remoteVideo;
+  if (!fallbackImg.hidden && fallbackImg.src) return fallbackImg;
+  return null;
+}
+
+function syncVcamButton() {
+  const on = vcam.active;
+  $("vcamBtn").setAttribute("aria-pressed", String(on));
+  $("vcamBtn").textContent = on ? "🎥 Virtual camera: ON" : "🎥 Virtual camera (Zoom/Meet)";
+}
+
+function endVcamPump() {
+  if (vcamPump) clearInterval(vcamPump);
+  vcamPump = null;
+}
+
+async function toggleVcam() {
+  if (vcam.active) {
+    endVcamPump();
+    await vcam.stop();
+    syncVcamButton();
+    setStatus("Virtual camera stopped.");
+    return;
+  }
+  $("vcamBtn").disabled = true;
+  const r = await vcam.start().catch(() => ({ ok: false, error: "unreachable" }));
+  $("vcamBtn").disabled = false;
+  syncVcamButton();
+  if (!r.ok) { setStatus(explainVcam(r.error), "err"); return; }
+  vcamPump = setInterval(() => {
+    const el = outputElement();
+    if (el) vcam.pushSource(el);
+  }, 1000 / 24);
+  setStatus("Virtual camera on: pick \"OBS Virtual Camera\" in Zoom, Meet, Teams or WhatsApp. It shows the GPU picture only while the stream is live; otherwise it is black.", "ok");
 }
 
 function renderHealth(h) {
@@ -398,6 +442,9 @@ async function startStream() {
 
 async function stopStream(reason = "Session stopped: connection closed, GPU VRAM wiped, local consent revoked.") {
   streamActive = false;
+  endVcamPump();                                   // the session is over: nothing keeps leaving through the virtual camera
+  await vcam.stop().catch(() => {});
+  syncVcamButton();
   httpLoopActive = false;
   wsLoopActive = false;
   stopTimers();
@@ -448,6 +495,7 @@ function wireUi() {
     setStatus("Reference photo ready. Confirm the consent checkboxes and click Start Live H100 Stream.");
   });
   $("startBtn").addEventListener("click", startStream);
+  $("vcamBtn").addEventListener("click", toggleVcam);
   $("stopBtn").addEventListener("click", () => stopStream());
   $("applyCfgBtn").addEventListener("click", async () => {
     try {

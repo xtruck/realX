@@ -25,7 +25,7 @@ import { MotionGate, freshness, headZone, seamDue, seamRate, seamTooSlow } from 
 import { edgeRate } from "./edgefeather.js";
 import { SeamSegmenter } from "./seammask.js";
 import { AnglePicker, SerialLoader, checkAngle, gateVerdict, photoYaw } from "./angles.js";
-import { VcamSink } from "./vcam.js";
+import { VcamSink, explainVcam } from "./vcam.js";
 
 const GATE_FPS = 20;       // the roadmap's gate for tracking plus compositing at 640x480
 const MEASURE_MS = 10000;
@@ -572,11 +572,6 @@ function syncVcamButton() {
   $("vcamBtn").textContent = on ? "🎥 Virtual camera: ON" : "🎥 Virtual camera (Zoom/Meet)";
 }
 
-function explainVcam(code) {
-  if (code === "backend_missing") return "The virtual camera library is missing: run `pip install pyvirtualcam` once, then restart realx.";
-  if (code === "device_unavailable") return "No virtual camera was found: install OBS Studio and start its Virtual Camera once, then try again.";
-  return `The virtual camera could not start (${code}).`;
-}
 
 function explain(err) {
   const name = err && err.name;

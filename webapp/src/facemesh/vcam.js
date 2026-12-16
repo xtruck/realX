@@ -13,6 +13,13 @@ export const STALE_MS = 700;      // no picture pushed for this long: blank the 
 const WATCHDOG_MS = 300;
 const JPEG_QUALITY = 0.85;
 
+// What to tell the person for each fixed error code the server can return.
+export function explainVcam(code) {
+  if (code === "backend_missing") return "The virtual camera library is missing: run `pip install pyvirtualcam` once, then restart realx.";
+  if (code === "device_unavailable") return "No virtual camera was found: install OBS Studio and start its Virtual Camera once, then try again.";
+  return `The virtual camera could not start (${code}).`;
+}
+
 export class VcamSink {
   constructor({
     fetchFn = (...args) => fetch(...args),
@@ -71,20 +78,24 @@ export class VcamSink {
   }
 
   // Called once per drawn frame, only where a photo was drawn. Returns true when a picture was started on its way.
-  push(video, overlay) {
+  push(video, overlay) { return this._push([video, overlay]); }   // studio: the camera, then the photo drawn over it
+
+  pushSource(source) { return this._push([source]); }               // cloud: the finished picture from the GPU (video or image element)
+
+  _push(layers) {
     if (!this.active) return false;
+    const base = layers[0];
+    const vw = base.videoWidth || base.naturalWidth || 0, vh = base.videoHeight || base.naturalHeight || 0;
+    if (!vw || !vh) return false;                  // nothing to show yet: this is not a fresh picture, so the watchdog keeps counting
     const t = this.now();
     this.lastPush = t;
     if (this.inFlight || t - this.sentAt < this.interval) return false;
-    const vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh) return false;
     const scale = Math.min(1, VCAM_WIDTH / vw);
     const w = Math.max(16, Math.round(vw * scale)), h = Math.max(16, Math.round(vh * scale));
     const canvas = this.canvas || (this.canvas = this.makeCanvas());
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(video, 0, 0, w, h);   // the camera picture, not mirrored: other people see a normal camera
-    ctx.drawImage(overlay, 0, 0, w, h); // the photo drawn over it
+    for (const layer of layers) ctx.drawImage(layer, 0, 0, w, h);   // not mirrored: other people see a normal camera
     this.blanked = false;
     return this._send(canvas, t);
   }

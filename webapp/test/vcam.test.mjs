@@ -103,6 +103,26 @@ test("a pushed picture is the camera with the photo drawn over it, as JPEG, scal
   assert.equal(f[0].init.credentials, "same-origin");
 });
 
+test("the cloud path sends one finished picture (a video or an image element) as it is, scaled to at most 1280 wide", async () => {
+  const { sink, calls, canvases } = rig();
+  await sink.start();
+  const image = { name: "gpu-image", naturalWidth: 3840, naturalHeight: 2160 };   // an <img> only has natural sizes
+  assert.equal(sink.pushSource(image), true);
+  await settle();
+  assert.deepEqual(canvases[0].ops.filter((o) => o[0] === "draw").map((o) => o[1]), ["gpu-image"], "just the GPU picture, nothing drawn over it");
+  assert.equal(canvases[0].width, 1280);
+  assert.equal(canvases[0].height, 720);
+  assert.equal(frames(calls).length, 1);
+});
+
+test("a picture that has not loaded yet is not sent and does not count as fresh", async () => {
+  const { sink, calls, clock, timers } = rig();
+  await sink.start();
+  assert.equal(sink.pushSource({ name: "img", naturalWidth: 0, naturalHeight: 0 }), false);
+  clock.t += 2000; timers[0](); await settle();
+  assert.equal(frames(calls).length, 1, "only the black picture, because nothing real was ever shown");
+});
+
 test("nothing is sent before start, after stop, or for a camera with no picture yet", async () => {
   const { sink, calls } = rig();
   assert.equal(sink.push(video, overlay), false);
@@ -189,6 +209,23 @@ test("the page pushes pictures only from the branch that drew a photo, after the
   assert.ok(!/\bendPhoto\b|\bcompositor\.clear\(\)/.test(page.slice(drawAt, at)), "no path that cleared the photo reaches the push");
   assert.ok(block.includes("probe.drawn = compositor.draw("));
   assert.match(page.slice(at - 80, at + 120), /probe\.drawn\s*>\s*0/, "and only when something was really drawn");
+});
+
+const cloud = readFileSync(new URL("../src/cloud/cloud.js", import.meta.url), "utf8");
+const cloudHtml = readFileSync(new URL("../src/cloud/cloud.html", import.meta.url), "utf8");
+
+test("the cloud page sends the GPU picture from one place, and only while the stream is live and the label guard passes", () => {
+  assert.equal([...cloud.matchAll(/vcam\.pushSource\(/g)].length, 1, "exactly one place sends a picture");
+  const fn = cloud.slice(cloud.indexOf("function outputElement()"), cloud.indexOf("function syncVcamButton()"));
+  assert.match(fn, /!streamActive\s*\|\|\s*probe\.label/, "no element is offered unless the stream is active and the label is fine");
+  assert.match(cloud, /const el = outputElement\(\);\s*if \(el\) vcam\.pushSource\(el\)/, "the pump sends only what outputElement allows");
+});
+
+test("stopping the cloud stream closes the virtual camera, and the page has its button", () => {
+  const stop = cloud.slice(cloud.indexOf("async function stopStream("), cloud.indexOf("function wireUi()"));
+  assert.ok(stop.includes("endVcamPump()") && stop.includes("vcam.stop()"));
+  assert.match(cloudHtml, /<button id="vcamBtn"/);
+  assert.ok(!/onclick=/.test(cloudHtml), "no inline handler (strict CSP)");
 });
 
 test("ending a photo or stopping the session closes the virtual camera path as well", () => {
