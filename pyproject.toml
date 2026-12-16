@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.26"]
 onnx = ["onnxruntime>=1.18"]
 video = ["opencv-python-headless>=4.9"]
 dev = ["pytest>=8", "scikit-image>=0.22", "opencv-python-headless>=4.9"]
+vcam = ["pyvirtualcam>=0.11"]   # optional: the virtual camera for Zoom/Meet/Teams (GPL-2.0 library; needs OBS Studio installed, never bundled)
 browser = ["playwright>=1.40"]   # only for the real-browser tests; then also run `python -m playwright install chromium` (or set REALX_CHROMIUM)
 
 [project.scripts]

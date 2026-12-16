@@ -1,5 +1,4 @@
 import http.client
-import json
 import struct
 import time
 
@@ -236,23 +235,6 @@ def jpeg_frame(server):
     c.close()
     start = buf.index(b"\xff\xd8")
     return cv2.imdecode(np.frombuffer(buf[start:], np.uint8), cv2.IMREAD_COLOR)
-
-
-def test_server_background_flow_validates_and_changes_the_picture(server, photo):
-    cfg = lambda d: call(server, "/api/config", json.dumps(d).encode(), "application/json")  # noqa: E731
-    assert cfg({"background": "photo"})[0] == 400  # no photo uploaded yet
-    assert cfg({"background": "sparkles"})[0] == 400
-    assert call(server, "/api/background", b"GIF89a", "image/gif")[0] == 400  # wrong type
-    assert call(server, "/api/background", b"not an image", "image/png")[0] == 400
-    assert call(server, "/api/background", encode(photo, ".jpg"), "image/jpeg")[0] == 200
-    assert cfg({"background": "photo", "mode": "original"})[0] == 200
-    time.sleep(2.0)
-    frame = jpeg_frame(server)
-    backdrop = cv2.cvtColor(cover(photo, 640, 480), cv2.COLOR_RGB2BGR)
-    corner = (slice(0, 60), slice(0, 60))
-    assert np.abs(frame[corner].astype(int) - backdrop[corner].astype(int)).mean() < 14
-    assert server.engine.stats()["config"]["background"] == "photo"
-    assert cfg({"background": "off", "mode": "avatar"})[0] == 200
 
 
 # --- B2-07: the cheaper blend and smoothstep must match the old code within one level -------------

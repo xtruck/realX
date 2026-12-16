@@ -10,7 +10,6 @@ import ctypes
 import gc
 import os
 import sys
-import threading
 import time
 import tracemalloc
 
@@ -65,53 +64,7 @@ def cv2_ready():
     pytest.importorskip("cv2")
 
 
-def make_engine(monkeypatch, opener):
-    from realx.server import Engine
-
-    engine = Engine(source="demo:static", mode="original")
-    monkeypatch.setattr(engine, "_open", opener)
-    return engine
-
-
 # --- (a) camera loss and reconnection ---------------------------------------------------------------
-def test_camera_loss_is_reported_retried_with_growing_waits_and_recovers(monkeypatch, cv2_ready):
-    cams, opened_at = [], []
-    plan = [8, 0, None]  # a camera that dies after 8 frames, then cannot be reopened once, then works
-
-    def opener(source):
-        opened_at.append(time.perf_counter())
-        cam = FakeCamera(plan[len(cams)] if len(cams) < len(plan) else None, "cannot open camera 0" if len(cams) == 1 else "camera stopped delivering frames")
-        cams.append(cam)
-        return cam
-
-    engine = make_engine(monkeypatch, opener)
-    engine.start()
-    try:
-        assert wait_for(lambda: engine.stats()["error"]), "the loss must show up in the stats"
-        assert engine.stats()["frames"] <= 8 + 1
-        assert wait_for(lambda: len(cams) >= 3, timeout=20), "the engine keeps trying to reopen the camera"
-        assert opened_at[1] - cams[0].failed_at >= 0.4, "it waits before the first retry"
-        assert opened_at[2] - cams[1].failed_at >= 0.9, "and waits longer after a second failure"
-        assert wait_for(lambda: engine.stats()["frames"] > 8 + 5, timeout=20), "frames resume on the new camera"
-        assert wait_for(lambda: engine.stats()["error"] is None), "the error clears once frames flow again"
-        assert cams[0].closed and cams[1].closed, "a dead camera is closed before the next attempt"
-        assert engine._thread.is_alive()
-    finally:
-        engine.stop()
-    assert not engine._thread.is_alive()
-
-
-def test_stopping_during_a_long_backoff_is_prompt(monkeypatch, cv2_ready):
-    engine = make_engine(monkeypatch, lambda source: FakeCamera(0, "cannot open camera 0"))
-    engine.start()
-    assert wait_for(lambda: engine.stats()["error"])
-    time.sleep(2.2)  # the waits are now 0.5, 1, 2 seconds: a stop must not sit through the next one
-    t0 = time.perf_counter()
-    engine.stop()
-    assert time.perf_counter() - t0 < 2.0
-    assert not engine._thread.is_alive()
-
-
 # --- (b) a stage that fails mid-stream --------------------------------------------------------------
 class FlakyStage:
     name = "flaky"
@@ -133,30 +86,6 @@ class FlakyStage:
 
     def close(self):
         self.closed = True
-
-
-def test_a_stage_that_raises_is_reported_then_the_pipeline_is_rebuilt(monkeypatch, cv2_ready):
-    FlakyStage.instances = 0
-    built = []
-
-    def build(cfg):
-        stage = FlakyStage()
-        built.append(stage)
-        return Pipeline([stage], strict=False)
-
-    engine = make_engine(monkeypatch, lambda source: FakeCamera(None))
-    monkeypatch.setattr(engine, "_build", build)
-    engine.start()
-    try:
-        error = wait_for(lambda: engine.stats()["error"], timeout=20)
-        assert error and "model blew up" in error and "RuntimeError" in error
-        assert wait_for(lambda: len(built) >= 2, timeout=20), "the pipeline is built again"
-        frames_then = engine.stats()["frames"]
-        assert wait_for(lambda: engine.stats()["frames"] > frames_then + 5 and engine.stats()["error"] is None, timeout=20)
-        assert built[0].closed, "the failed pipeline's stages are closed"
-        assert engine._thread.is_alive()
-    finally:
-        engine.stop()
 
 
 # --- (c) bounded queue, latest frame wins -----------------------------------------------------------
@@ -293,33 +222,6 @@ def test_memory_does_not_grow_over_a_long_session():
     assert heap1 - heap0 < 256 * 1024, f"Python heap grew by {(heap1 - heap0) / 1024:.0f} KiB over 500 frames"
     if rss0 is not None and rss1 is not None:
         assert rss1 - rss0 < 48 * 1024 * 1024, f"process memory grew by {(rss1 - rss0) / 2**20:.1f} MiB over 500 frames"
-
-
-def test_engine_threads_return_to_baseline_after_every_stop(monkeypatch, cv2_ready):
-    baseline = threading.active_count()
-    for _ in range(4):
-        engine = make_engine(monkeypatch, lambda source: FakeCamera(None))
-        engine.start()
-        assert wait_for(lambda: engine.stats()["frames"] > 3)
-        engine.stop()
-        assert not engine._thread.is_alive()
-    assert wait_for(lambda: threading.active_count() <= baseline, timeout=5), (
-        f"{threading.active_count()} threads, expected at most {baseline}: {[t.name for t in threading.enumerate()]}"
-    )
-
-
-def test_a_stopped_engine_closes_its_camera(monkeypatch, cv2_ready):
-    cams = []
-
-    def opener(source):
-        cams.append(FakeCamera(None))
-        return cams[-1]
-
-    engine = make_engine(monkeypatch, opener)
-    engine.start()
-    assert wait_for(lambda: engine.stats()["frames"] > 3)
-    engine.stop()
-    assert cams and all(c.closed for c in cams)
 
 
 # --- (e) a face that disappears and comes back -----------------------------------------------------

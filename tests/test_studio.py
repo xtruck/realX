@@ -343,18 +343,3 @@ def test_frames_stay_consistent_while_another_thread_switches_modes(studio):
 
 
 # --- the engine integration -----------------------------------------------------------------------------
-def test_the_engine_reports_avatar_state_and_runs_through_the_controller():
-    pytest.importorskip("cv2")
-    from realx.server import Engine
-
-    engine = Engine(source="demo:static", mode="original")
-    engine.start()
-    try:
-        end = time.time() + 15
-        while time.time() < end and engine.stats()["frames"] < 3:
-            time.sleep(0.05)
-        studio = engine.stats()["studio"]
-        assert studio["state"] == "AVATAR" and studio["portrait_enabled"] is False
-        assert engine.stats()["frames"] >= 3
-    finally:
-        engine.stop()

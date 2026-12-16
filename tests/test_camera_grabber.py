@@ -240,35 +240,6 @@ def _wait(predicate, timeout=15.0):
     return predicate()
 
 
-def test_the_engine_stats_carry_frame_age_capture_figures_and_the_recovered_outage(monkeypatch):
-    pytest.importorskip("cv2")
-    from realx.server import Engine
-
-    cams = []
-
-    def opener(source):
-        cam = _StampedCamera(10 if not cams else None)  # dies after 10 frames, the next one works
-        cams.append(cam)
-        return cam
-
-    engine = Engine(source="demo:static", mode="original")
-    monkeypatch.setattr(engine, "_open", opener)
-    engine.start()
-    try:
-        assert _wait(lambda: engine.stats()["error"]), "the loss is visible"
-        assert _wait(lambda: engine.stats()["diag"]["source_outages"] == 1 and engine.stats()["error"] is None, 20)
-        d = engine.stats()["diag"]
-        assert d["last_outage_s"] >= 0.4, "the outage includes the first retry wait"
-        assert 35 <= d["frame_age_ms"]["p50"] <= 400 and d["end_to_end_ms"]["p50"] >= d["frame_age_ms"]["p50"]
-        assert d["camera"]["capture_fps"] == 29.9 and d["frames_measured"] > 10
-        assert isinstance(d["stage_mean_ms"], dict)
-        import json
-
-        json.dumps(engine.stats())  # the whole stats document stays serialisable
-    finally:
-        engine.stop()
-
-
 # --- the camera benchmark harness (synthetic source: no hardware involved) --------------------------------
 def test_bench_camera_synthetic_shows_skipped_frames_not_delayed_ones():
     from realx.bench_camera import LIMITS, run

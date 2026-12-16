@@ -10,7 +10,6 @@ import http.client
 import io
 import json
 import logging
-import time
 
 import pytest
 
@@ -85,68 +84,8 @@ def test_the_cli_flags_set_the_level(monkeypatch):
     assert logging.getLogger("realx").level == logging.ERROR
 
 
-# --- the engine --------------------------------------------------------------------------------------------
-def test_an_engine_failure_is_logged_once_with_type_and_message_not_on_every_retry(monkeypatch, caplog):
-    from realx.server import Engine
-
-    caplog.set_level(logging.DEBUG, logger="realx")
-
-    def boom(self, cfg):
-        raise RuntimeError("model exploded")
-
-    monkeypatch.setattr(Engine, "_build", boom)
-    eng = Engine(source="demo:static", mode="original")
-    eng.start()
-    time.sleep(1.8)  # the retry backoff is 0.5 s, then 1 s: at least two attempts
-    eng.stop()
-    hits = [r for r in caplog.records if r.levelno == logging.ERROR and "model exploded" in r.getMessage()]
-    assert len(hits) == 1, [r.getMessage() for r in caplog.records]
-    assert "RuntimeError" in hits[0].getMessage()
-    assert hits[0].exc_info, "the traceback stays in the log for the operator"
-
-
-def test_a_camera_that_cannot_be_opened_is_a_warning_logged_once(monkeypatch, caplog):
-    from realx.server import Engine
-    from realx.sources import SourceError
-
-    caplog.set_level(logging.DEBUG, logger="realx")
-
-    def no_camera(self, source):
-        raise SourceError("cannot open camera 0")
-
-    monkeypatch.setattr(Engine, "_open", no_camera)
-    eng = Engine(source="camera", mode="original")
-    eng.start()
-    time.sleep(1.8)
-    eng.stop()
-    hits = [r for r in caplog.records if r.levelno == logging.WARNING and "cannot open camera 0" in r.getMessage()]
-    assert len(hits) == 1, [(r.levelname, r.getMessage()) for r in caplog.records]
-    assert eng.stats()["error"], "the control room still shows the reason"
-
-
-def test_a_publisher_starting_and_stopping_is_logged(caplog):
-    from realx.server import Engine
-
-    caplog.set_level(logging.DEBUG, logger="realx")
-    eng = Engine(source="demo:static", mode="original")
-    assert eng.claim_publisher()
-    eng.release_publisher()
-    text = " | ".join(r.getMessage().lower() for r in caplog.records if r.levelno >= logging.INFO)
-    assert "publish" in text and "start" in text and "stop" in text
-
-
 # --- the HTTP server -------------------------------------------------------------------------------------
-def _post(srv, path, body=b"", ctype="application/octet-stream"):
-    c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=15)
-    c.request("POST", path, body=body, headers={"Host": f"127.0.0.1:{srv.port}", "Content-Type": ctype})
-    r = c.getresponse()
-    data = r.read()
-    c.close()
-    return r.status, data
-
-
 def test_an_unexpected_error_is_logged_with_a_traceback_but_not_shown_to_the_client(monkeypatch, caplog):
-    from realx.audio import offline
     from realx.server import Engine, Server
 
     caplog.set_level(logging.DEBUG, logger="realx")
@@ -154,41 +93,21 @@ def test_an_unexpected_error_is_logged_with_a_traceback_but_not_shown_to_the_cli
     def crash(*_a, **_k):
         raise RuntimeError("secret internal detail")
 
-    monkeypatch.setattr(offline, "convert_wav_bytes", crash)
-    srv = Server(Engine(source="demo:static", mode="original"), port=0)
+    monkeypatch.setattr("realx.server.hardware.detect", crash)
+    srv = Server(Engine(source="browser"), port=0)  # tests/conftest.py adds the test token to http.client requests
     srv.start()
     try:
-        status, body = _post(srv, "/api/voice?demo=1&semitones=3")
+        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=15)
+        c.request("GET", "/api/hardware", headers={"Host": f"127.0.0.1:{srv.port}"})
+        r = c.getresponse()
+        status, body = r.status, r.read()
+        c.close()
     finally:
         srv.stop()
     assert status == 500 and b"secret" not in body
     logged = [r for r in caplog.records if r.levelno == logging.ERROR and r.exc_info]
     assert logged, [(r.levelname, r.getMessage()) for r in caplog.records]
     assert "secret internal detail" in str(logged[0].exc_info[1])
-
-
-def test_a_failed_model_prefetch_is_logged_not_swallowed(monkeypatch, caplog):
-    from realx import models, server as server_mod
-    from realx.server import Engine, Server
-
-    caplog.set_level(logging.DEBUG, logger="realx")
-
-    def offline(*_a, **_k):
-        raise models.ModelError("offline")
-
-    monkeypatch.setattr(server_mod, "ensure_model", offline)
-    srv = Server(Engine(source="demo:static", mode="original"), port=0)
-    srv.start()
-    try:
-        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=15)
-        c.request("POST", "/api/config", body=json.dumps({"mode": "body"}),
-                  headers={"Host": f"127.0.0.1:{srv.port}", "Content-Type": "application/json"})
-        assert c.getresponse().status == 200
-        time.sleep(0.6)
-    finally:
-        srv.stop()
-    hits = [r for r in caplog.records if r.levelno == logging.WARNING and "prefetch" in r.getMessage().lower()]
-    assert hits and "offline" in hits[0].getMessage()
 
 
 def test_the_server_says_where_it_is_listening(caplog):

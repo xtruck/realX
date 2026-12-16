@@ -25,6 +25,7 @@ import { MotionGate, freshness, headZone, seamDue, seamRate, seamTooSlow } from 
 import { edgeRate } from "./edgefeather.js";
 import { SeamSegmenter } from "./seammask.js";
 import { AnglePicker, SerialLoader, checkAngle, gateVerdict, photoYaw } from "./angles.js";
+import { VcamSink } from "./vcam.js";
 
 const GATE_FPS = 20;       // the roadmap's gate for tracking plus compositing at 640x480
 const MEASURE_MS = 10000;
@@ -61,6 +62,8 @@ const CHECK_EVERY_MS = 2000, LABEL_EVERY_MS = 250;
 // Step S6a: a gallery of the user's own photos (kept in memory, each with its own consent), a one-click switch, a LIVE timer,
 // a toast, full screen and Stop. The pure parts are in gallery.js.
 const gallery = new Gallery(), liveTimer = new LiveTimer(), toast = new Toast();
+// Virtual camera for Zoom/Meet/Teams/OBS: off until the user starts it; it only ever receives pictures from the branch that drew a photo.
+const vcam = new VcamSink({ onStop: (why) => { syncVcamButton(); setStatus(`Virtual camera off: ${why}.`); } });
 Object.assign(probe, { avatars: 0, avatar: "", session: "idle", liveSeconds: 0, toast: "", fullscreen: false });
 let switching = false, cancelAsk = null, liveText = "";
 function applyLook() {
@@ -563,6 +566,18 @@ function stepAngles(now, shown) {
 
 function setStatus(text) { $("status").textContent = text; }
 
+function syncVcamButton() {
+  const on = vcam.active;
+  $("vcamBtn").setAttribute("aria-pressed", String(on));
+  $("vcamBtn").textContent = on ? "🎥 Virtual camera: ON" : "🎥 Virtual camera (Zoom/Meet)";
+}
+
+function explainVcam(code) {
+  if (code === "backend_missing") return "The virtual camera library is missing: run `pip install pyvirtualcam` once, then restart realx.";
+  if (code === "device_unavailable") return "No virtual camera was found: install OBS Studio and start its Virtual Camera once, then try again.";
+  return `The virtual camera could not start (${code}).`;
+}
+
 function explain(err) {
   const name = err && err.name;
   if (name === "NotAllowedError" || name === "SecurityError") return "The camera is blocked. Allow it for this page and reload.";
@@ -978,6 +993,7 @@ function dropPhoto() {
 
 // "Stop": the session is over. Every consent ends, every photo is forgotten, the screen goes back to the plain camera.
 function stopSession() {
+  vcam.stop().then(syncVcamButton);                // the session is over: nothing keeps leaving through the virtual camera
   if (cancelAsk) cancelAsk();
   for (const item of gallery.stop()) releaseItem(item);
   if (compositor) compositor.clearPhoto();
@@ -1072,6 +1088,7 @@ function frame() {
         const hold = holdFactors(look.hold / 100, conf);
         probe.confidence = conf.confidence; probe.holdPhoto = hold.photo; probe.holdRing = hold.ring;
         probe.drawn = compositor.draw(shown ? shown.landmarks : null, video, shown ? shown.opacity * hold.photo : 0, hold.ring);
+        if (probe.drawn > 0) vcam.push(video, faceCanvas);   // the consent and label gates above decided this frame may leave the page
         probe.shapeUsed = compositor.shapeUsed || 0;
         probe.headDrawn = compositor.headActive;
         probe.hairDrawn = compositor.hairDrawn;
@@ -1212,6 +1229,16 @@ function wireControls() {
     if (pick) switchTo(pick.dataset.id);
   });
   $("stop").addEventListener("click", stopSession);
+  $("vcamBtn").addEventListener("click", async () => {
+    if (vcam.active) { await vcam.stop(); syncVcamButton(); setStatus("Virtual camera stopped."); return; }
+    $("vcamBtn").disabled = true;
+    const r = await vcam.start().catch(() => ({ ok: false, error: "unreachable" }));
+    $("vcamBtn").disabled = false;
+    syncVcamButton();
+    setStatus(r.ok
+      ? "Virtual camera on: pick \"OBS Virtual Camera\" in Zoom, Meet or Teams. It shows your picture only while a photo is drawn; otherwise it is black."
+      : explainVcam(r.error));
+  });
   $("full").addEventListener("click", async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -1452,6 +1479,7 @@ async function main() {
   setInterval(updateHud, 500);
   window.addEventListener("pagehide", () => {
     stopped = true;
+    vcam.stop();
     try { landmarker.close(); } catch (e) { /* already closed */ }
     closeHands(); closePose(); closeSegmenter(); closeAngleFinder();
     for (const item of gallery.list()) { item.client.revoke(); for (const a of item.angles || []) a.client.revoke(); }   // best effort: the page is going away, so its consents should not outlive it

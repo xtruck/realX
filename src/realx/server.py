@@ -27,10 +27,13 @@ from realx import log as rlog
 from realx.models import BLOCKED, MANIFEST, ModelError, ensure_model
 from realx.safety.consent import ConsentError
 from realx.safety.facemesh_consent import FaceMeshConsent
+from realx.vcam import VirtualCamera, VirtualCameraConfig, make_backend
 
 log = rlog.get_logger("server")
 
 MAX_JSON = 4096
+MAX_FRAME = 3 * 1024 * 1024  # one JPEG picture for the virtual camera
+VCAM_MAX_SIDE = 4096  # checked in the JPEG header, before decoding, so a tiny file cannot claim a huge picture
 MAX_CONNECTIONS = 16
 SOCKET_TIMEOUT = 15.0
 HEAD_DEADLINE = 10.0
@@ -112,8 +115,44 @@ def _accepts_gzip(header: str | None) -> bool:
     return bool(allowed)
 
 
+class VcamNotRunning(Exception):
+    """A picture arrived while no virtual camera is open (HTTP 409)."""
+
+
+def _jpeg_dims(data: bytes) -> tuple[int, int] | None:
+    """(width, height) read from the JPEG header without decoding, or None if this is not a JPEG we can size."""
+    if data[:3] != b"\xff\xd8\xff":
+        return None
+    i, n = 2, len(data)
+    while i + 4 <= n:
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker in (0x01, *range(0xD0, 0xDA)):  # markers without a length
+            i += 2
+            continue
+        length = int.from_bytes(data[i + 2 : i + 4], "big")
+        if length < 2:
+            return None
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):  # start of frame
+            if i + 9 > n:
+                return None
+            return int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big")
+        if marker == 0xDA:  # start of scan reached with no frame header
+            return None
+        i += 2 + length
+    return None
+
+
 class Engine:
-    """Lightweight session state holder for the browser-driven photoreal studio (zero background CPU overhead)."""
+    """Lightweight session state holder for the browser-driven photoreal studio (zero background CPU overhead).
+
+    It also owns the optional virtual camera. The studio page draws the picture; this only hands finished frames to the
+    camera driver on this PC, after `VirtualCamera.prepare` has drawn the visible label and the watermark on each one.
+    """
 
     def __init__(self, source: str = "browser", mode: str = "photoreal", **_kwargs) -> None:
         self.source = source
@@ -121,12 +160,68 @@ class Engine:
         self.token_fixed = False
         self.stopped = False
         self._dedup = rlog.Dedup()
+        self._vcam: VirtualCamera | None = None
+        self._vcam_lock = threading.Lock()
+        self.vcam_backend_factory = make_backend  # tests replace this with a fake driver
 
     def start(self) -> None:
         self.stopped = False
 
     def stop(self) -> None:
         self.stopped = True
+        self.vcam_stop()
+
+    # -- virtual camera (Zoom, Meet, Teams, OBS) ----------------------------------------------------------------
+
+    def vcam_start(self, settings: dict) -> dict:
+        """Open the virtual camera. A driver that cannot open is reported in the returned status, not raised."""
+        unknown = set(settings) - {"width", "height", "fps"}
+        if unknown:
+            raise ValueError("unknown setting: " + ", ".join(sorted(map(str, unknown)))[:80])
+        width, height = settings.get("width", 1280), settings.get("height", 720)
+        fps = settings.get("fps", 30)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (width, height, fps)):
+            raise ValueError("width, height and fps must be numbers")
+        if width != int(width) or height != int(height):
+            raise ValueError("width and height must be whole numbers")
+        # Only the driver named here can be opened from a request: a request never names a DLL or a path.
+        config = VirtualCameraConfig(enabled=True, backend="pyvirtualcam", width=int(width), height=int(height), fps=float(fps))
+        cam = VirtualCamera(config, backend_factory=self.vcam_backend_factory)
+        with self._vcam_lock:
+            old, self._vcam = self._vcam, None
+        if old is not None:
+            old.stop()
+        status = cam.start()
+        if status["state"] == "running":
+            with self._vcam_lock:
+                self._vcam = cam
+        return status
+
+    def vcam_stop(self) -> dict:
+        with self._vcam_lock:
+            cam, self._vcam = self._vcam, None
+        if cam is not None:
+            cam.stop()
+        return self.vcam_status()
+
+    def vcam_status(self) -> dict:
+        cam = self._vcam
+        return cam.status() if cam is not None else {"enabled": False, "state": "off", "error": None}
+
+    def vcam_frame(self, jpeg: bytes) -> None:
+        cam = self._vcam
+        if cam is None:
+            raise VcamNotRunning("the virtual camera is not running")
+        dims = _jpeg_dims(jpeg)
+        if dims is None or not (16 <= min(dims) and max(dims) <= VCAM_MAX_SIDE):
+            raise ValueError("the picture must be a JPEG between 16 and 4096 pixels on each side")
+        import cv2
+        import numpy as np
+
+        bgr = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            raise ValueError("the JPEG could not be decoded")
+        cam.offer(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
 
 class _BoundedServer(ThreadingHTTPServer):
@@ -413,6 +508,8 @@ def make_handler(engine: Engine, port_getter, token: str):
                 self._json(hardware_doc())
             elif path == "/api/facemesh/terms":
                 self._json(facemesh_consent.terms())
+            elif path == "/api/vcam/status":
+                self._json(engine.vcam_status())
             elif path == "/api/safety":
                 self._json(
                     {
@@ -486,8 +583,22 @@ def make_handler(engine: Engine, port_getter, token: str):
                 elif parsed.path == "/api/facemesh/consent/revoke":
                     facemesh_consent.revoke(self._json_object().get("record"))
                     self._json({"ok": True})
+                elif parsed.path == "/api/vcam/start":
+                    self._json(engine.vcam_start(self._json_object()))
+                elif parsed.path == "/api/vcam/stop":
+                    self._json_object()
+                    self._json(engine.vcam_stop())
+                elif parsed.path == "/api/vcam/frame":
+                    if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "image/jpeg":
+                        raise ValueError("Content-Type must be image/jpeg")
+                    engine.vcam_frame(self._body(MAX_FRAME))
+                    self.send_response(204)
+                    self._headers("application/json", 0)
+                    self.end_headers()
                 else:
                     self._deny(404, "not found")
+            except VcamNotRunning as exc:
+                self._deny(409, str(exc)[:200])
             except (ValueError, json.JSONDecodeError, RecursionError) as exc:
                 self._deny(400, str(exc)[:200])
             except ConsentError as exc:

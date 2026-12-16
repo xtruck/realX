@@ -38,21 +38,21 @@ def req(srv, method, path, headers=None, body=None, host=None):
 @pytest.mark.parametrize("method", ["HEAD", "OPTIONS", "PUT", "DELETE", "PATCH", "TRACE", "CONNECT", "FOO"])
 @pytest.mark.parametrize("auth", [{}, COOKIE, {"Authorization": f"Bearer {TOKEN}"}])
 def test_other_methods_never_serve_anything(srv, method, auth):
-    status, headers, body = req(srv, method, "/api/stats", auth)
+    status, headers, body = req(srv, method, "/api/safety", auth)
     assert status in (401, 403, 405, 501)
     assert b"fps" not in body and TOKEN.encode() not in body
 
 
 def test_get_with_a_foreign_origin_is_refused_even_with_the_cookie(srv):
-    assert req(srv, "GET", "/api/stats", COOKIE)[0] == 200
+    assert req(srv, "GET", "/api/safety", COOKIE)[0] == 200
     for origin in ("http://evil.example", "null", f"http://127.0.0.1.evil.example:{srv.port}"):
-        assert req(srv, "GET", "/api/stats", {**COOKIE, "Origin": origin})[0] == 403, origin
+        assert req(srv, "GET", "/api/safety", {**COOKIE, "Origin": origin})[0] == 403, origin
 
 
 @pytest.mark.parametrize("host", ["evil.example", "127.0.0.1", "localhost", "127.0.0.1.evil.example", "[::1]", "x"])
 def test_rebinding_hosts_are_refused_on_every_method(srv, host):
-    assert req(srv, "GET", "/api/stats", COOKIE, host=host)[0] == 403
-    assert req(srv, "POST", "/api/config", {**COOKIE, "Content-Type": "application/json"}, b"{}", host=host)[0] == 403
+    assert req(srv, "GET", "/api/safety", COOKIE, host=host)[0] == 403
+    assert req(srv, "POST", "/api/facemesh/consent", {**COOKIE, "Content-Type": "application/json"}, b"{}", host=host)[0] == 403
 
 
 @pytest.mark.parametrize(
@@ -67,7 +67,7 @@ def test_traversal_never_reaches_a_file(srv, path):
 
 
 def test_token_is_not_echoed_and_referrer_is_suppressed(srv):
-    status, headers, body = req(srv, "GET", f"/api/stats?token={TOKEN}")
+    status, headers, body = req(srv, "GET", f"/api/safety?token={TOKEN}")
     assert status == 200 and headers["referrer-policy"] == "no-referrer"
     status, headers, body = req(srv, "GET", f"/nope?token={TOKEN}")
     assert status == 404 and TOKEN.encode() not in body and TOKEN not in str(headers)
@@ -76,21 +76,22 @@ def test_token_is_not_echoed_and_referrer_is_suppressed(srv):
 
 
 def test_page_headers(srv):
-    for path, frame in (("/", "DENY"), ("/dock", "DENY"), ("/avatar", "SAMEORIGIN")):
+    # Both pages may only be framed by themselves: SAMEORIGIN plus frame-ancestors 'self' in the policy.
+    for path in ("/", "/facemesh", "/cloud"):
         _, h, _ = req(srv, "GET", path, COOKIE)
         csp = h["content-security-policy"]
         assert "script-src 'self'" in csp and "'unsafe-eval'" not in csp and "object-src 'none'" in csp
-        assert h["x-frame-options"] == frame and h["x-content-type-options"] == "nosniff"
+        assert "frame-ancestors 'self'" in csp
+        assert h["x-frame-options"] == "SAMEORIGIN" and h["x-content-type-options"] == "nosniff"
         assert h["cache-control"] == "no-store"
 
 
 def test_oversize_bodies_are_refused_before_reading(srv):
     h = {**COOKIE, "Content-Type": "application/json"}
-    assert req(srv, "POST", "/api/config", h, b"{" + b" " * 5000 + b"}")[0] == 400
-    assert req(srv, "POST", "/api/config", {**h, "Content-Length": "-1"})[0] == 400
-    assert req(srv, "POST", "/api/background", {**COOKIE, "Content-Type": "image/png", "Content-Length": str(10**9)})[0] == 400
-    assert req(srv, "POST", "/api/config", {**h, "Transfer-Encoding": "chunked"}, b"0\r\n\r\n")[0] == 400
-
+    assert req(srv, "POST", "/api/facemesh/consent", h, b"{" + b" " * 5000 + b"}")[0] == 400
+    assert req(srv, "POST", "/api/facemesh/consent", {**h, "Content-Length": "-1"})[0] == 400
+    assert req(srv, "POST", "/api/facemesh/consent", {**h, "Content-Length": str(10**9)})[0] == 400
+    assert req(srv, "POST", "/api/facemesh/consent", {**h, "Transfer-Encoding": "chunked"}, b"0\r\n\r\n")[0] == 400
 
 def test_huge_header_block_is_rejected(srv):
     s = socket.create_connection(("127.0.0.1", srv.port), timeout=10)

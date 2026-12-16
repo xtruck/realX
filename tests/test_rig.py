@@ -1,14 +1,10 @@
 import base64
-import json
 import math
 import os
-import socket
 import struct
-import time
 
 import numpy as np
 import pytest
-from conftest import TEST_TOKEN
 
 from realx import ws
 from realx.rig import TRACKED, RigSolver, hello_message, rig_message
@@ -125,124 +121,3 @@ def test_client_frames_are_parsed_and_abuse_is_rejected():
     assert not ws.valid_client_key("short") and not ws.valid_client_key(None)
 
 
-# --- server: /ws/rig, /avatar ------------------------------------------------------
-@pytest.fixture(scope="module")
-def server():
-    from realx.models import ensure_model
-
-    try:
-        ensure_model("yunet")
-    except Exception as exc:
-        pytest.skip(f"yunet model unavailable: {exc}")
-    pytest.importorskip("cv2")
-    pytest.importorskip("skimage")
-    from realx.server import Engine, Server
-
-    srv = Server(Engine(source="demo:dance"), port=0)
-    srv.start()
-    deadline = time.time() + 20
-    while time.time() < deadline and srv.engine.stats()["frames"] < 5:
-        time.sleep(0.1)
-    yield srv
-    srv.stop()
-
-
-def handshake(server, origin="auto", host=None, key=None, extra=""):
-    sock = socket.create_connection(("127.0.0.1", server.port), timeout=10)
-    key = key or base64.b64encode(os.urandom(16)).decode()
-    origin = f"http://127.0.0.1:{server.port}" if origin == "auto" else origin
-    lines = [
-        "GET /ws/rig HTTP/1.1",
-        f"Host: {host or f'127.0.0.1:{server.port}'}",
-        "Upgrade: websocket",
-        "Connection: Upgrade",
-        f"Sec-WebSocket-Key: {key}",
-        "Sec-WebSocket-Version: 13",
-        f"Cookie: realx_token={TEST_TOKEN}",  # what a browser sends after the first page load
-    ]
-    if origin:
-        lines.append(f"Origin: {origin}")
-    sock.sendall(("\r\n".join(lines) + "\r\n" + extra + "\r\n").encode())
-    data = b""
-    while b"\r\n\r\n" not in data:
-        data += sock.recv(4096)
-    head, _, rest = data.partition(b"\r\n\r\n")
-    return sock, head.decode(), rest, key
-
-
-def read_text_frame(sock, rest=b""):
-    buf = rest
-    while len(buf) < 2:
-        buf += sock.recv(4096)
-    n, pos = buf[1] & 0x7F, 2
-    if n == 126:
-        while len(buf) < 4:
-            buf += sock.recv(4096)
-        (n,), pos = struct.unpack("!H", buf[2:4]), 4
-    while len(buf) < pos + n:
-        buf += sock.recv(4096)
-    return buf[pos : pos + n].decode(), buf[pos + n :]
-
-
-def test_rig_socket_sends_hello_then_live_rig_numbers(server):
-    sock, head, rest, key = handshake(server)
-    assert head.startswith("HTTP/1.1 101") and ws.accept_key(key) in head
-    text, rest = read_text_frame(sock, rest)
-    assert json.loads(text)["type"] == "hello"
-    msgs = []
-    for _ in range(40):
-        text, rest = read_text_frame(sock, rest)
-        msgs.append(json.loads(text))
-        if msgs[-1]["faces"]:
-            break
-    face = msgs[-1]["faces"][0]
-    assert msgs[-1]["type"] == "rig" and {"yaw", "pitch", "roll", "x", "y", "depth", "smile"} <= set(face)
-    assert "pixels" not in json.dumps(msgs[-1])  # numbers only, never image data
-    sock.sendall(masked(ws.OP_PING, b"x"))
-    sock.sendall(masked(ws.OP_CLOSE, b"\x03\xe8"))
-    sock.close()
-
-
-def test_rig_socket_refuses_foreign_pages_and_bad_handshakes(server):
-    for kw in ({"origin": "http://evil.example"}, {"origin": None}, {"host": "evil.example"}):
-        sock, head, _, _ = handshake(server, **kw)
-        assert head.split()[1] == "403", kw
-        sock.close()
-    sock, head, _, _ = handshake(server, key="not-a-key")
-    assert head.split()[1] == "400"
-    sock.close()
-
-
-def test_avatar_page_model_and_bundle_are_served_with_tight_policy(server):
-    import http.client
-
-    def get(path):
-        c = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
-        c.request("GET", path, headers={"Host": f"127.0.0.1:{server.port}"})
-        r = c.getresponse()
-        return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
-
-    status, h, body = get("/avatar")
-    assert status == 200 and b"avatar.bundle.js" in body and "'unsafe-eval'" not in h["content-security-policy"]
-    assert f"ws://127.0.0.1:{server.port}" in h["content-security-policy"]
-    status, _, model = get("/avatar/model.vrm")
-    assert status == 200 and model[:4] == b"glTF"
-    status, h, js = get("/avatar.bundle.js")
-    assert status == 200 and len(js) > 100_000
-    assert get("/favicon.ico")[0] == 204
-
-
-def test_character_mode_skips_the_video_encode_but_keeps_rig_flowing(server):
-    from realx.server import MODES
-
-    assert "character" in MODES
-    server.engine.update({"mode": "character"})
-    try:
-        time.sleep(1.0)
-        sock, head, rest, _ = handshake(server)
-        text, rest = read_text_frame(sock, rest)
-        text, rest = read_text_frame(sock, rest)
-        assert json.loads(text)["type"] == "rig"
-        sock.close()
-    finally:
-        server.engine.update({"mode": "avatar"})

@@ -14,16 +14,17 @@ pytestmark = pytest.mark.raw_http
 
 TOKEN = "gzip-test-token-abcdef0123456789"
 ASSETS = {
-    "/": "index.html",
-    "/app.js": "app.js",
-    "/avatar": "avatar.html",
-    "/avatar.bundle.js": "avatar.bundle.js",
+    "/": "facemesh.html",
+    "/facemesh.bundle.js": "facemesh.bundle.js",
+    "/cloud": "cloud.html",
+    "/cloud.bundle.js": "cloud.bundle.js",
 }
+PAGES = ("/", "/cloud")
 
 
 @pytest.fixture(scope="module")
 def srv():
-    s = Server(Engine(source="demo:static", mode="original"), port=0, token=TOKEN)
+    s = Server(Engine(source="browser"), port=0, token=TOKEN)
     s.start()
     yield s
     s.stop()
@@ -73,7 +74,7 @@ def test_other_headers_are_the_same_with_and_without_gzip(srv, path):
     drop = {"content-length", "content-encoding", "vary", "date"}
     assert {k: v for k, v in plain.items() if k not in drop} == {k: v for k, v in packed.items() if k not in drop}
     assert packed["cache-control"] == "no-store"
-    if path in ("/", "/avatar"):
+    if path in PAGES:
         assert "content-security-policy" in packed
 
 
@@ -84,7 +85,7 @@ def test_still_needs_the_token(srv, path):
 
 
 def test_api_json_is_never_compressed(srv):
-    status, h, body = get(srv, "/api/stats", "gzip")
+    status, h, body = get(srv, "/api/safety", "gzip")
     assert status == 200 and "content-encoding" not in h
     assert body.lstrip().startswith(b"{")
 

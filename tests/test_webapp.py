@@ -19,8 +19,8 @@ def _node():
     exe = shutil.which("node")
     if not exe:
         pytest.skip("Node.js not found")
-    if not (WEBAPP / "node_modules" / "three").is_dir():
-        pytest.skip("run `npm install` in webapp/ first")
+    if not (WEBAPP / "node_modules").is_dir():
+        pytest.skip("run `npm ci --ignore-scripts` in webapp/ first")
     return exe
 
 
@@ -38,9 +38,8 @@ def test_webapp_unit_tests_pass():
 
 
 def test_bundle_is_in_step_with_its_sources():
-    """The served bundle must contain the tracker; a stale bundle would silently ignore ?track=1."""
-    js = (ROOT / "src/realx/web/avatar.bundle.js").read_text(encoding="utf-8", errors="ignore")
+    """The served studio bundle must contain the trackers; a stale bundle would silently lose them."""
+    js = (ROOT / "src/realx/web/facemesh.bundle.js").read_text(encoding="utf-8", errors="ignore")
     assert "/mp/wasm" in js and "/mp/models/" in js, "rebuild the bundle: cd webapp && npm run build"
-    assert "ws/rig" in js
-    for needle in ("realx-recenter", "FaceLandmarker", "HandLandmarker", "PoseLandmarker"):
+    for needle in ("FaceLandmarker", "HandLandmarker", "PoseLandmarker"):
         assert needle in js, needle

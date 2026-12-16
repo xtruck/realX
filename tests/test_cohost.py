@@ -262,16 +262,6 @@ def test_a_likeness_stage_needs_the_gate_and_the_watermark_even_without_requires
         Pipeline([_OnlyLikeness(), create("disclosure", display_name="Kofi")], strict=False)
 
 
-def test_emote_ids_carry_a_per_start_token_so_restarts_cannot_collide():
-    from realx.server import Engine
-
-    a, b = Engine(), Engine()
-    for e in (a, b):
-        e.emote("wave")
-        e.emote("wave")
-    assert a._epoch != b._epoch
-
-
 def test_revoke_codes_never_start_with_a_dash(tmp_path, monkeypatch):
     # token_urlsafe can begin with '-', which argparse would take for an option: `--code -abc...` fails
     import realx.safety.cohost as cohost_mod

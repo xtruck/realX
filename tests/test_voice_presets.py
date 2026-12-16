@@ -1,8 +1,5 @@
 import dataclasses
 import http.client
-import io
-import json
-import wave
 
 import numpy as np
 import pytest
@@ -183,21 +180,6 @@ def request(server, method, path, body=None):
     data = r.read()
     c.close()
     return r.status, data
-
-
-def test_server_lists_presets_and_converts_with_one(server):
-    status, body = request(server, "GET", "/api/voices")
-    info = json.loads(body)
-    assert status == 200 and {p["id"] for p in info["presets"]} == set(presets.PRESETS) and "imitate" in info["note"]
-    safety = json.loads(request(server, "GET", "/api/safety")[1])
-    assert "cannot copy" in safety["voices"] and "inswapper_128" in safety["blocked"]
-    wav = offline.wav_bytes(vowel(seconds=1.0), SR)
-    status, out = request(server, "POST", "/api/voice?preset=robot", wav)
-    assert status == 200
-    with wave.open(io.BytesIO(out)) as w:
-        assert w.getnframes() == SR
-    assert request(server, "POST", "/api/voice?preset=somebody", wav)[0] == 400
-    assert request(server, "POST", "/api/voice?preset=pip&semitones=3", wav)[0] == 400
 
 
 def test_cli_lists_and_applies_presets(tmp_path, capsys):

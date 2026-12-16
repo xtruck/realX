@@ -5,13 +5,10 @@ import dataclasses
 import hashlib
 import http.client
 import json
-import math
 import os
 import re
-import shutil
 import socket
 import struct
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -106,18 +103,6 @@ def test_oversized_messages_are_rejected_before_parsing():
     assert rig.MAX_BODY_BYTES == 6144
     with pytest.raises(ValueError):
         rig.parse_body_message(None)  # type: ignore[arg-type]
-
-
-def test_shared_limits_match_the_javascript_skeleton():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not installed")
-    uri = (ROOT / "webapp/src/skeleton.js").as_uri()
-    code = f"import('{uri}').then(m=>console.log(JSON.stringify([m.BONES.length,m.EXPRESSIONS.length,m.GROUPS.length,m.MAX_Q])))"
-    out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30, check=True).stdout
-    bones, exprs, groups, max_q = json.loads(out)
-    assert (rig.BODY_BONES, rig.BODY_EXPRESSIONS, rig.BODY_GROUPS) == (bones, exprs, groups)
-    assert max_q == 4 * rig.BODY_BONES
 
 
 # --- helpers for sockets and HTTP -----------------------------------------------------------------------
@@ -319,268 +304,12 @@ def test_mp_routes_apply_the_same_host_and_site_checks(server, fake_models):
 
 
 # --- policy headers -----------------------------------------------------------------------------------
-def test_avatar_page_may_compile_wasm_but_never_eval_and_may_use_the_camera(server):
-    status, h, _ = get(server, "/avatar")
-    csp = h["content-security-policy"]
-    assert status == 200 and "'wasm-unsafe-eval'" in csp and "'unsafe-eval'" not in csp
-    assert h["permissions-policy"] == "camera=(self), microphone=(), geolocation=()"
-    assert "script-src 'self' 'wasm-unsafe-eval'" in csp
-    _, h, _ = get(server, "/")
-    assert h["permissions-policy"] == "camera=(self), microphone=(), geolocation=()"
-    assert "wasm-unsafe-eval" not in h["content-security-policy"], "the control room itself never needs it"
-
-
 # --- publishing ---------------------------------------------------------------------------------------
-def test_published_body_reaches_a_viewer_in_canonical_form(server):
-    viewer, head, rest = handshake(server)
-    assert head.startswith("HTTP/1.1 101")
-    vr = Reader(viewer, rest)
-    assert vr.until("hello")
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    assert head.startswith("HTTP/1.1 101")
-    pr = Reader(pub, rest)
-    assert pr.until("hello")["provenance"]["synthetic"] is True, "a publisher is told what the stream is, too"
-    raw = json.dumps(good(r=[0.123456, 0, 1]), indent=2)
-    pub.sendall(masked(ws.OP_TEXT, raw.encode()))
-    got = vr.until("body")
-    assert got == json.loads(rig.parse_body_message(raw))
-    stats = server.engine.stats()
-    assert stats["body"]["publishing"] is True and stats["body"]["viewers"] >= 1
-    pub.sendall(masked(ws.OP_CLOSE, b"\x03\xe8"))
-    pub.close()
-    viewer.close()
-
-
-def test_latest_body_wins_and_a_late_viewer_gets_only_a_fresh_one(server, monkeypatch):
-    from realx import server as server_mod
-
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    Reader(pub, rest).until("hello")
-    for n in range(5):
-        pub.sendall(masked(ws.OP_TEXT, body_text(f=n).encode()))
-    deadline = time.time() + 5
-    while time.time() < deadline and not (server.engine.body_snapshot() and json.loads(server.engine.body_snapshot())["f"] == 4):
-        time.sleep(0.02)
-    assert json.loads(server.engine.body_snapshot())["f"] == 4
-    late, head, rest = handshake(server)
-    assert Reader(late, rest).until("body")["f"] == 4
-    late.close()
-    monkeypatch.setattr(server_mod, "BODY_MAX_AGE", 0.15)
-    time.sleep(0.3)
-    assert server.engine.body_snapshot() is None, "an old body is not resent"
-    old, head, rest = handshake(server)
-    r = Reader(old, rest)
-    seen = set()
-    end = time.time() + 1.0
-    while time.time() < end:
-        f = r.frame(timeout=1.0)
-        if f and f[0] == ws.OP_TEXT:
-            seen.add(json.loads(f[1])["type"])
-    assert "body" not in seen and "rig" in seen
-    old.close()
-    pub.close()
-
-
-def test_a_second_publisher_is_refused_until_the_first_leaves(server):
-    first, head, rest = handshake(server, "/ws/rig?publish=1")
-    assert head.startswith("HTTP/1.1 101")
-    Reader(first, rest).until("hello")
-    second, head, _ = handshake(server, "/ws/rig?publish=1")
-    assert head.split()[1] == "409"
-    second.close()
-    first.sendall(masked(ws.OP_CLOSE, b"\x03\xe8"))
-    first.close()
-    deadline = time.time() + 5
-    while True:
-        third, head, rest = handshake(server, "/ws/rig?publish=1")
-        if head.startswith("HTTP/1.1 101") or time.time() > deadline:
-            break
-        third.close()
-        time.sleep(0.1)
-    assert head.startswith("HTTP/1.1 101"), head
-    third.close()
-
-
-def test_publisher_disconnect_clears_the_body_and_the_publishing_flag(server):
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    Reader(pub, rest).until("hello")
-    pub.sendall(masked(ws.OP_TEXT, body_text().encode()))
-    deadline = time.time() + 5
-    while time.time() < deadline and not server.engine.body_snapshot():
-        time.sleep(0.02)
-    assert server.engine.body_snapshot() and server.engine.stats()["body"]["publishing"]
-    pub.close()
-    deadline = time.time() + 5
-    while time.time() < deadline and server.engine.stats()["body"]["publishing"]:
-        time.sleep(0.05)
-    assert not server.engine.stats()["body"]["publishing"] and server.engine.body_snapshot() is None
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        pytest.param(b"not json", id="not json"),
-        pytest.param(json.dumps(good(f=99)).encode(), id="bad flags"),
-        pytest.param(json.dumps(good(q=[0] * 212)).encode(), id="zero quaternions"),
-    ]
-    + [pytest.param(text.encode(), id=name) for name, text in OVERFLOW.items()],
-)
-def test_an_invalid_message_closes_the_publisher_with_1008_and_is_not_relayed(server, payload):
-    viewer, head, rest = handshake(server)
-    vr = Reader(viewer, rest)
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    pub.sendall(masked(ws.OP_TEXT, payload))
-    assert pr.closed_with() == 1008
-    assert server.engine.body_snapshot() is None
-    end = time.time() + 0.6
-    while time.time() < end:
-        f = vr.frame(timeout=0.6)
-        assert not (f and f[0] == ws.OP_TEXT and json.loads(f[1])["type"] == "body")
-    pub.close()
-    viewer.close()
-
-
 def _wait_until_idle(server):
     deadline = time.time() + 5
     while time.time() < deadline and server.engine.stats()["body"]["publishing"]:
         time.sleep(0.05)
     assert not server.engine.stats()["body"]["publishing"], "the publisher slot must be released"
-
-
-@pytest.mark.parametrize(
-    "name,frame,code",
-    [
-        ("oversized text", masked(ws.OP_TEXT, b"x" * 7000), 1009),
-        ("unmasked", bytes([0x81, 0x02]) + b"hi", 1002),
-        ("fragmented", masked(ws.OP_TEXT, b"{}", fin=False), 1002),
-        ("bad utf8", masked(ws.OP_TEXT, b"\xff\xfe\xfd"), 1007),
-        ("binary", masked(0x2, b"\x00\x01\x02"), 1003),
-        ("stray continuation", masked(0x0, b"abc"), 1003),
-        ("reserved opcode", masked(0x3, b"abc"), 1003),
-        ("reserved control opcode", masked(0xB, b""), 1003),
-        ("oversized ping", masked(ws.OP_PING, b"p" * 126), 1002),
-        ("oversized close", masked(ws.OP_CLOSE, b"\x03\xe8" + b"c" * 130), 1002),
-    ],
-)
-def test_malformed_unsupported_and_oversized_frames_close_with_the_matching_code(server, name, frame, code):
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    assert head.startswith("HTTP/1.1 101"), name
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    pub.sendall(frame)
-    assert pr.closed_with() == code, name
-    assert server.engine.body_snapshot() is None, name
-    pub.close()
-    _wait_until_idle(server)
-
-
-def test_a_viewer_that_sends_binary_is_closed_too(server):
-    viewer, head, rest = handshake(server)
-    vr = Reader(viewer, rest)
-    vr.until("hello")
-    viewer.sendall(masked(0x2, b"\x00"))
-    assert vr.closed_with() == 1003
-    viewer.close()
-
-
-@pytest.mark.parametrize("opcode", [ws.OP_TEXT, ws.OP_PING, ws.OP_PONG])
-def test_every_client_frame_counts_toward_the_rate_cap(server, monkeypatch, opcode):
-    from realx import server as server_mod
-
-    monkeypatch.setattr(server_mod, "PUBLISH_RATE_LIMIT", 8)
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    payload = body_text().encode() if opcode == ws.OP_TEXT else b"ping"
-    for _ in range(40):  # far more than the limit, but few enough to fit the socket buffers
-        pub.sendall(masked(opcode, payload))
-    assert pr.closed_with(timeout=8) == 1008
-    pub.close()
-    _wait_until_idle(server)
-
-
-def test_a_flood_of_valid_messages_is_cut_off_by_the_default_cap_too(server):
-    from realx import server as server_mod
-
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    frame = masked(ws.OP_TEXT, body_text().encode())
-    for _ in range(server_mod.PUBLISH_RATE_LIMIT + 60):
-        pub.sendall(frame)
-    assert pr.closed_with(timeout=8) == 1008
-    pub.close()
-
-
-def test_a_silent_publisher_is_dropped_after_the_idle_timeout(server, monkeypatch):
-    from realx import server as server_mod
-
-    monkeypatch.setattr(server_mod, "PUBLISH_IDLE_SECONDS", 0.6)
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    assert pr.closed_with(timeout=6) == 1001
-    pub.close()
-
-
-def test_pings_alone_do_not_keep_a_publisher_alive(server, monkeypatch):
-    from realx import server as server_mod
-
-    monkeypatch.setattr(server_mod, "PUBLISH_IDLE_SECONDS", 0.8)
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    end = time.time() + 4
-    code, pongs = None, 0
-    while code is None and time.time() < end:
-        try:
-            pub.sendall(masked(ws.OP_PING, b"hi"))
-        except OSError:
-            break
-        try:
-            f = pr.frame(timeout=0.2)
-        except AssertionError:  # nothing came back within the wait
-            continue
-        if f is None:
-            break
-        if f[0] == ws.OP_PONG:
-            pongs += 1
-        elif f[0] == ws.OP_CLOSE:
-            code = struct.unpack("!H", f[1][:2])[0]
-        time.sleep(0.1)  # a polite ping rate, well under the cap
-    assert pongs >= 2, "pings were answered while the publisher was still welcome"
-    assert code == 1001, "only real body messages count as activity"
-    pub.close()
-
-
-def test_an_unexpected_server_error_closes_with_1011_and_frees_the_slot(server, monkeypatch):
-    from realx import server as server_mod
-
-    def explode(_text):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(server_mod, "parse_body_message", explode)
-    pub, head, rest = handshake(server, "/ws/rig?publish=1")
-    pr = Reader(pub, rest)
-    pr.until("hello")
-    pub.sendall(masked(ws.OP_TEXT, body_text().encode()))
-    assert pr.closed_with() == 1011
-    pub.close()
-    _wait_until_idle(server)
-    monkeypatch.undo()
-    again, head, rest = handshake(server, "/ws/rig?publish=1")
-    assert head.startswith("HTTP/1.1 101"), "the server survived and accepts a new tracker"
-    again.close()
-
-
-def test_publishing_needs_the_same_origin_as_viewing(server):
-    for kw in ({"origin": "http://evil.example"}, {"origin": None}, {"host": "evil.example"}):
-        sock, head, _ = handshake(server, "/ws/rig?publish=1", **kw)
-        assert head.split()[1] == "403", kw
-        sock.close()
-    assert server.engine.stats()["body"]["publishing"] is False
 
 
 # --- body mode ----------------------------------------------------------------------------------------
@@ -612,80 +341,13 @@ class FakeCamera:
         return Frames()
 
 
-def test_body_mode_releases_the_python_camera_and_keeps_the_heartbeat(monkeypatch):
-    from realx.server import Engine
-
-    cam = FakeCamera()
-    monkeypatch.setattr(Engine, "_open", lambda self, source: cam.source())
-    eng = Engine(source="camera", mode="original")
-    eng.start()
-    try:
-        deadline = time.time() + 10
-        while time.time() < deadline and eng.stats()["frames"] < 3:
-            time.sleep(0.05)
-        assert cam.opened == 1 and eng.stats()["frames"] >= 3
-        eng.update({"mode": "body"})
-        assert cam.closed.wait(5), "switching to body mode must release the camera"
-        frames = eng.stats()["frames"]
-        rev = -1
-        revs = []
-        for _ in range(3):  # the engine keeps beating, so emotes and viewers keep working
-            _, rev = eng.wait_rig(rev, timeout=1.0)
-            revs.append(rev)
-        assert len(set(revs)) == 3
-        assert eng.stats()["frames"] == frames and cam.opened == 1
-        assert eng.stats()["body"] == {"publishing": False, "viewers": 0}
-        eng.emote("wave")
-        message, _ = eng.wait_rig(rev, timeout=1.0)
-        assert json.loads(message)["emote"]["name"] == "wave"
-        eng.update({"mode": "original"})
-        deadline = time.time() + 10
-        while time.time() < deadline and cam.opened < 2:
-            time.sleep(0.05)
-        assert cam.opened == 2, "leaving body mode opens the source again"
-    finally:
-        eng.stop()
-
-
-def test_body_mode_is_a_valid_setting_and_publishing_does_not_need_it():
-    from realx.server import MODES, Engine
-
-    assert "body" in MODES
-    eng = Engine(source="demo:static", mode="avatar")
-    assert eng.update({"mode": "body"})["mode"] == "body"
-    with pytest.raises(ValueError):
-        eng.update({"mode": "bodyx"})
-    eng2 = Engine(source="demo:static", mode="avatar")
-    assert eng2.claim_publisher() is True and eng2.claim_publisher() is False
-    eng2.publish_body(rig.parse_body_message(body_text()))
-    assert eng2.body_snapshot() is not None
-    eng2.release_publisher()
-    assert eng2.body_snapshot() is None and eng2.claim_publisher() is True
-
-
-def test_viewer_wakes_on_a_new_body_even_when_no_video_frame_arrives():
-    from realx.server import Engine
-
-    eng = Engine(source="demo:static", mode="body")  # never started: only the publish path produces revisions
-    update = eng.wait_update(-1, timeout=0.05)
-    seen = update.rev
-    text = rig.parse_body_message(body_text())
-    t = threading.Timer(0.1, eng.publish_body, args=(text,))
-    t.start()
-    started = time.time()
-    update = eng.wait_update(seen, timeout=2.0)
-    t.join()
-    assert update.body == text and update.rev != seen and time.time() - started < 1.5
-    assert math.isfinite(update.body_seq)
-
-
 # --- caching, downloads and who may open the camera page ------------------------------------------------
 def test_pinned_assets_are_cacheable_and_everything_else_is_not(server, fake_models):
     name = next(iter(fake_models))
     for path in ("/mp/wasm/vision_wasm_internal.js", "/mp/wasm/vision_wasm_internal.wasm", f"/mp/models/{name}"):
         status, h, _ = get(server, path)
         assert status == 200 and h["cache-control"] == "private, max-age=3600", path
-    for path in ("/", "/app.js", "/avatar", "/avatar.bundle.js", "/avatar/model.vrm", "/api/stats"):
+    for path in ("/", "/facemesh.bundle.js", "/cloud", "/cloud.bundle.js", "/api/safety"):
         status, h, _ = get(server, path)
         assert status == 200 and h["cache-control"] == "no-store", path
     status, h, _ = get(server, "/mp/models/nope.task")
@@ -730,66 +392,9 @@ def post_config(srv, changes):
     return r.status
 
 
-def test_switching_to_body_mode_starts_one_background_prefetch(fake_models, monkeypatch):
-    from realx import models, server as server_mod
-    from realx.server import Engine, Server
-
-    calls, lock = [], threading.Lock()
-
-    def ensure(key, *a, **k):
-        with lock:
-            calls.append(key)
-        return models.ensure_model(key)
-
-    monkeypatch.setattr(server_mod, "ensure_model", ensure)
-    srv = Server(Engine(source="demo:static", mode="original"), port=0)
-    srv.start()
-    try:
-        assert post_config(srv, {"smoothing": 0.5}) == 200
-        time.sleep(0.3)
-        assert calls == [], "only switching to body mode prefetches"
-        assert post_config(srv, {"mode": "body"}) == 200
-        deadline = time.time() + 10
-        while time.time() < deadline and len(set(calls)) < 3:
-            time.sleep(0.05)
-        assert set(calls) == {"mp_face", "mp_pose", "mp_hand"}
-        before = len(calls)
-        assert post_config(srv, {"mode": "original"}) == 200 and post_config(srv, {"mode": "body"}) == 200
-        time.sleep(0.4)
-        assert len(calls) == before, "the prefetch runs once"
-    finally:
-        srv.stop()
-
-
-def test_a_failing_prefetch_is_swallowed(monkeypatch):
-    from realx import models, server as server_mod
-    from realx.server import Engine, Server
-
-    def boom(*_a, **_k):
-        raise models.ModelError("offline")
-
-    monkeypatch.setattr(server_mod, "ensure_model", boom)
-    srv = Server(Engine(source="demo:static", mode="original"), port=0)
-    srv.start()
-    try:
-        assert post_config(srv, {"mode": "body"}) == 200
-        time.sleep(0.4)
-        assert get(srv, "/api/stats")[0] == 200
-    finally:
-        srv.stop()
-
-
 @pytest.mark.parametrize("site", ["cross-site", "same-site"])
 @pytest.mark.parametrize("dest", [None, "document", "iframe"])
 def test_the_camera_page_cannot_be_opened_from_another_site(server, site, dest):
     headers = {"Sec-Fetch-Site": site, **({"Sec-Fetch-Dest": dest} if dest else {})}
     for path in ("/avatar?track=1&publish=1", "/avatar", "/"):
         assert get(server, path, headers=headers)[0] == 403, (path, site, dest)
-
-
-@pytest.mark.parametrize("site", ["same-origin", "none", None])
-def test_the_camera_page_opens_for_the_user_and_for_the_control_room(server, site):
-    for dest in (None, "document", "iframe"):
-        headers = {**({"Sec-Fetch-Site": site} if site else {}), **({"Sec-Fetch-Dest": dest} if dest else {})}
-        status, h, _ = get(server, "/avatar?track=1&publish=1&preview=1", headers=headers)
-        assert status == 200 and "camera=(self)" in h["permissions-policy"], (site, dest)

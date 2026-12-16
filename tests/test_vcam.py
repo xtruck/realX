@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from pathlib import Path
 
@@ -10,7 +9,6 @@ import numpy as np
 import pytest
 
 from realx.safety import watermark
-from realx.server import VCAM_MODES, Engine
 from realx.stages.builtin import Disclosure
 from realx.vcam import (
     MARK_PAYLOAD,
@@ -287,54 +285,3 @@ def test_softcam_gets_bgr():
 
 
 # --- engine integration -----------------------------------------------------------------------------------------------
-
-
-def test_engine_without_a_virtual_camera_reports_none():
-    assert Engine(fps=10).stats()["vcam"] is None
-
-
-def test_engine_feeds_the_camera_only_in_avatar_mode():
-    assert VCAM_MODES == ("avatar",)
-    cam, fake = make(width=320, height=240)
-    eng = Engine(source="demo:static", mode="avatar", fps=15, vcam=cam)
-    eng.start()
-    try:
-        assert wait_for(lambda: len(fake.sent) >= 3, 15)
-        st = eng.stats()["vcam"]
-        assert st["state"] == "running" and st["feeding"] is True and st["app_connected"] is True
-        for px in list(fake.sent):
-            assert_marked(px)
-        eng.update({"mode": "original"})
-        time.sleep(0.5)
-        offered = cam.status()["offered"]
-        time.sleep(0.6)
-        st = eng.stats()["vcam"]
-        assert cam.status()["offered"] == offered, "no frames may be offered outside avatar mode"
-        assert st["feeding"] is False and "avatar mode" in st["note"]
-    finally:
-        eng.stop()
-    assert fake.closed and eng.stats()["vcam"]["state"] == "off"
-
-
-def test_engine_still_runs_when_the_camera_cannot_open():
-    cam, _ = make(FakeBackend(fail_open="device_unavailable"))
-    eng = Engine(source="demo:static", fps=15, vcam=cam)
-    eng.start()
-    try:
-        assert wait_for(lambda: eng.stats()["frames"] > 3, 15)
-        assert eng.stats()["vcam"]["state"] == "error" and eng.stats()["vcam"]["error"] == "device_unavailable"
-    finally:
-        eng.stop()
-
-
-def test_cli_refuses_a_bad_size_and_adds_nothing_when_the_flag_is_absent(capsys):
-    from realx.cli import main
-
-    with pytest.raises(SystemExit) as err:
-        main(["serve", "--no-browser", "--virtual-camera", "softcam", "--vcam-size", "7x7"])
-    assert err.value.code == 2
-    assert "virtual camera" in capsys.readouterr().err
-    import inspect
-    from realx import cli
-
-    assert "vcam=None" in inspect.getsource(cli._serve)  # default: no virtual camera
