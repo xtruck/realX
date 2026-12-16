@@ -437,14 +437,13 @@ async function startStream() {
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
     probe.error = msg;
-    setStatus(`Could not start H100 stream: ${msg}`, "err");
-    await stopStream();
+    await stopStream(`Impossible de démarrer le flux : ${msg}`, "err");
   } finally {
     $("startBtn").disabled = false;
   }
 }
 
-async function stopStream(reason = "Session stopped: connection closed, GPU VRAM wiped, local consent revoked.") {
+async function stopStream(reason = "Session arrêtée : connexion fermée, VRAM GPU effacée, consentement local révoqué.", kind = "") {
   streamActive = false;
   endVcamPump();                                   // the session is over: nothing keeps leaving through the virtual camera
   await vcam.stop().catch(() => {});
@@ -479,8 +478,8 @@ async function stopStream(reason = "Session stopped: connection closed, GPU VRAM
     } catch { /* best-effort remote clear */ }
   }
   try { await consent.revoke(); } catch { /* best-effort */ }
-  setStatus(reason);
-  showToast("Stopped & wiped GPU session");
+  setStatus(reason, kind);
+  showToast(kind === "err" ? "Erreur de démarrage" : "Session arrêtée et GPU effacé");
 }
 
 function refreshRentalQuote() {
