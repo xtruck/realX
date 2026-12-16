@@ -197,7 +197,7 @@ test("the model is pinned by sha256 and asked for by its served name", () => {
 test("the page has a clear control for the whole head, off by default", () => {
   const html = readFileSync(new URL("../src/facemesh/facemesh.html", import.meta.url), "utf8");
   assert.match(html, /<button id="headBtn"[^>]*aria-pressed="false"/);
-  assert.match(html, /off by default/);
+  assert.match(html, /off by default|désactivé par défaut/);
 });
 
 test("glassesShare is about 0 for a bare face and large when accessories sit along the eye line", () => {

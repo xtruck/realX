@@ -127,7 +127,7 @@ test("the hold strength: 0 is the old behaviour exactly, 100 follows the confide
 
 test("wiring: the slider exists, defaults on, and the compositor and label path stay intact at confidence 0", () => {
   const html = readFileSync(new URL("../src/facemesh/facemesh.html", import.meta.url), "utf8");
-  assert.match(html, /Hold the mask when turning <input id="hold" type="range" min="0" max="100" value="100"/);
+  assert.match(html, /(?:Hold the mask when turning|Maintien en rotation) <input id="hold" type="range" min="0" max="100" value="100"/);
   const page = readFileSync(new URL("../src/facemesh/page.js", import.meta.url), "utf8");
   assert.match(page, /holdFactors\(look\.hold \/ 100, conf\)/);
   // the guard and the consent checks come before the draw call, so no confidence value can skip them

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>realX • Cloud GPU 4K Studio</title>
+<title>realX • Studio Cloud GPU 4K</title>
 <style>
   :root {
     --bg-base: #070a12;
@@ -105,181 +105,181 @@
   <header class="header">
     <div class="brand">
       <span class="pill">Cloud GPU • 4K</span>
-      <h1>realX Cloud Live Studio</h1>
+      <h1>realX Studio Cloud en direct</h1>
     </div>
     <nav>
-      <a class="nav-btn" href="/">💻 Local Studio</a>
-      <button id="pipBtn" class="nav-btn" type="button" aria-pressed="true">📷 PiP Cam</button>
-      <button id="mirrorBtn" class="nav-btn" type="button" aria-pressed="false">🪞 Mirror</button>
-      <button id="stageOnlyBtn" class="nav-btn" type="button" aria-pressed="false">📡 Clean OBS Stage</button>
-      <button id="vcamBtn" class="nav-btn" type="button" aria-pressed="false" title="Send the GPU picture to a virtual camera for Zoom, Meet, Teams, WhatsApp or OBS (needs OBS Studio and pyvirtualcam). Shows a visible label; black while the stream is paused.">🎥 Virtual camera (Zoom/Meet)</button>
+      <a class="nav-btn" href="/">💻 Studio Local</a>
+      <button id="pipBtn" class="nav-btn" type="button" aria-pressed="true">📷 Vignette Cam</button>
+      <button id="mirrorBtn" class="nav-btn" type="button" aria-pressed="false">🪞 Miroir</button>
+      <button id="stageOnlyBtn" class="nav-btn" type="button" aria-pressed="false">📡 Scène OBS propre</button>
+      <button id="vcamBtn" class="nav-btn" type="button" aria-pressed="false" title="Envoyer l'image GPU vers la caméra virtuelle pour Zoom, Meet, Teams, WhatsApp ou OBS (nécessite OBS Studio et pyvirtualcam).">🎥 Caméra virtuelle (Zoom/Meet)</button>
     </nav>
   </header>
 
   <div id="wrap">
     <div id="stage">
-      <video id="remoteVideo" autoplay playsinline muted aria-label="H100 neural output video"></video>
-      <img id="fallbackImg" alt="H100 output frame" hidden>
-      <video id="localCam" autoplay playsinline muted aria-label="Local webcam preview"></video>
-      <div id="livePill" hidden>LIVE CLOUD</div>
-      <div id="badge" hidden>Virtual face: Cloud GPU live stream</div>
+      <video id="remoteVideo" autoplay playsinline muted aria-label="Sortie vidéo neuronale Cloud GPU"></video>
+      <img id="fallbackImg" alt="Image de sortie Cloud GPU" hidden>
+      <video id="localCam" autoplay playsinline muted aria-label="Aperçu webcam locale"></video>
+      <div id="livePill" hidden>EN DIRECT CLOUD</div>
+      <div id="badge" hidden>Virtual face : flux Cloud GPU en direct</div>
       <div id="toast" role="status" hidden></div>
     </div>
   </div>
 
-  <div class="stepper" aria-label="Studio readiness steps">
-    <div id="step1" class="step"><span class="step-dot">1</span><span>Rent or Connect GPU Pod</span></div>
-    <div id="step2" class="step"><span class="step-dot">2</span><span>Choose Engine &amp; Photo</span></div>
-    <div id="step3" class="step"><span class="step-dot">3</span><span>Confirm Consent &amp; Go Live</span></div>
+  <div class="stepper" aria-label="Étapes de préparation du studio">
+    <div id="step1" class="step"><span class="step-dot">1</span><span>Louer ou connecter le Pod GPU</span></div>
+    <div id="step2" class="step"><span class="step-dot">2</span><span>Choisir le moteur et la photo</span></div>
+    <div id="step3" class="step"><span class="step-dot">3</span><span>Valider le consentement et lancer</span></div>
   </div>
 
   <div class="hud" role="status">
-    <div>Cloud GPU<b id="hudGpu">-</b></div>
-    <div>VRAM<b id="hudVram">-</b></div>
-    <div>FPS<b id="hudFps">-</b></div>
-    <div>Infer (ms)<b id="hudLatency">-</b></div>
-    <div>Network RTT<b id="hudRtt">-</b></div>
-    <div>Resolution<b id="hudRes">4K</b></div>
-    <div>Engine<b id="hudEngine">personalive</b></div>
+    <div>GPU Cloud<b id="hudGpu">-</b></div>
+    <div>Mémoire VRAM<b id="hudVram">-</b></div>
+    <div>Images/s (FPS)<b id="hudFps">-</b></div>
+    <div>Calcul (ms)<b id="hudLatency">-</b></div>
+    <div>Latence réseau<b id="hudRtt">-</b></div>
+    <div>Résolution<b id="hudRes">4K</b></div>
+    <div>Moteur<b id="hudEngine">personalive</b></div>
   </div>
 
   <div class="grid">
     <section class="card">
-      <h2>1. Rent &amp; Connect Cloud GPU <span class="tag ok">Direct Billing</span></h2>
+      <h2>1. Louer et connecter un GPU Cloud <span class="tag ok">Paiement direct</span></h2>
 
       <div class="field-row">
-        <label class="field">GPU Tier
+        <label class="field">Carte GPU
           <select id="rentTier">
-            <option value="rtx4090-24gb" selected>RTX 4090 (24 GB) • ~$0.44/h</option>
-            <option value="h100-80gb">NVIDIA H100 (80 GB) • ~$1.99/h</option>
-            <option value="loopback-cpu">Local Loopback Test • $0.00/h</option>
+            <option value="rtx4090-24gb" selected>RTX 4090 (24 Go) • ~0,44 $/h</option>
+            <option value="h100-80gb">NVIDIA H100 (80 Go) • ~1,99 $/h</option>
+            <option value="loopback-cpu">Test local Loopback • 0,00 $/h</option>
           </select>
         </label>
-        <label class="field">Session Length
+        <label class="field">Durée de session
           <select id="rentMinutes">
-            <option value="15" selected>15 min (Quick test)</option>
-            <option value="60">1 hour</option>
-            <option value="120">2 hours</option>
-            <option value="240">4 hours</option>
+            <option value="15" selected>15 min (Test rapide)</option>
+            <option value="60">1 heure</option>
+            <option value="120">2 heures</option>
+            <option value="240">4 heures</option>
           </select>
         </label>
       </div>
 
       <div class="quote-box">
         <div>
-          <div style="color:#fff;font-weight:600;" id="quoteLabel">RTX 4090 • 15 min estimate</div>
-          <div style="color:var(--text-muted);font-size:11px;">Paid directly to your GPU provider (no markup)</div>
+          <div style="color:#fff;font-weight:600;" id="quoteLabel">RTX 4090 • estimation 15 min</div>
+          <div style="color:var(--text-muted);font-size:11px;">Payé directement chez votre hébergeur GPU (sans commission)</div>
         </div>
-        <div class="quote-price" id="rentQuote">~$0.11</div>
+        <div class="quote-price" id="rentQuote">~0,11 $</div>
       </div>
 
       <div class="row">
-        <a class="link-btn" href="https://www.runpod.io/console/gpu-cloud" target="_blank" rel="noopener noreferrer">⚡ Rent on RunPod</a>
-        <a class="link-btn" href="https://cloud.vast.ai/" target="_blank" rel="noopener noreferrer">💠 Rent on Vast.ai</a>
-        <a class="link-btn" href="https://www.runpod.io/console/user/billing" target="_blank" rel="noopener noreferrer">💳 Billing</a>
+        <a class="link-btn" href="https://www.runpod.io/console/user/billing" target="_blank" rel="noopener noreferrer">💳 Recharger / Payer (RunPod)</a>
+        <a class="link-btn" href="https://www.runpod.io/console/gpu-cloud" target="_blank" rel="noopener noreferrer">⚡ Louer sur RunPod</a>
+        <a class="link-btn" href="https://cloud.vast.ai/" target="_blank" rel="noopener noreferrer">💠 Louer sur Vast.ai</a>
       </div>
 
       <details>
-        <summary>1-Click Launch via RunPod API Key (RAM-only, never saved)</summary>
-        <label class="field">RunPod API Key
-          <input id="runpodKey" type="password" placeholder="rpa_... (kept in memory only)">
+        <summary>Lancement en 1 clic via clé API RunPod (en RAM uniquement, jamais enregistrée)</summary>
+        <label class="field">Clé API RunPod
+          <input id="runpodKey" type="password" placeholder="rpa_... (conservée en mémoire uniquement)">
         </label>
         <div class="row" style="margin-top:8px;">
-          <button id="rentBtn" class="btn-primary" type="button">🚀 Rent &amp; Launch Pod</button>
-          <button id="terminatePodBtn" class="btn-danger" type="button" hidden>🛑 Terminate Pod</button>
+          <button id="rentBtn" class="btn-primary" type="button">🚀 Louer et démarrer le Pod</button>
+          <button id="terminatePodBtn" class="btn-danger" type="button" hidden>🛑 Supprimer le Pod (stopper la facturation)</button>
         </div>
         <div id="activePodInfo" style="font-size:11px;margin-top:6px;" hidden></div>
       </details>
 
       <div class="field">
-        <span>Pod Setup Command (paste in Pod terminal)</span>
+        <span>Commande d'installation du Pod (à coller dans le terminal du Pod)</span>
         <div class="cmd-box" id="bootstrapCmd">cd /workspace && git clone https://github.com/xtruck/realX.git && cd /workspace/realX && bash cloud_gpu/setup_h100.sh --engine personalive && /workspace/start_h100.sh</div>
-        <div class="row"><button id="copyCmdBtn" type="button">📋 Copy Setup Command</button></div>
+        <div class="row"><button id="copyCmdBtn" type="button">📋 Copier la commande</button></div>
       </div>
 
-      <label class="field">Pod URL (RunPod HTTPS or local http://127.0.0.1:8766)
-        <input id="podUrl" type="url" placeholder="https://your-pod-id-8765.proxy.runpod.net">
+      <label class="field">URL du Pod (RunPod HTTPS ou test local http://127.0.0.1:8766)
+        <input id="podUrl" type="url" placeholder="https://votre-pod-id-8765.proxy.runpod.net">
       </label>
-      <label class="field">Pod Access Token (printed by /workspace/start_h100.sh)
-        <input id="podToken" type="password" placeholder="Paste REALX_CLOUD_TOKEN">
+      <label class="field">Jeton d'accès du Pod (affiché par /workspace/start_h100.sh)
+        <input id="podToken" type="password" placeholder="Collez REALX_CLOUD_TOKEN">
       </label>
-      <label class="field">Transport Mode
+      <label class="field">Mode de transport
         <select id="transportSelect">
-          <option value="auto" selected>Auto (WSS 4K on RunPod Proxy / WebRTC on Direct IP)</option>
-          <option value="wss">Encrypted WSS 4K Stream (Works on every RunPod/Vast proxy)</option>
-          <option value="webrtc">WebRTC (Direct UDP / TURN)</option>
+          <option value="auto" selected>Auto (WSS 4K sur proxy RunPod / WebRTC sur IP directe)</option>
+          <option value="wss">Flux WSS 4K chiffré (Compatible avec tous les proxys RunPod/Vast)</option>
+          <option value="webrtc">WebRTC (UDP direct / TURN)</option>
         </select>
       </label>
       <div class="row">
-        <button id="checkBtn" type="button">Check GPU Pod</button>
+        <button id="checkBtn" type="button">Vérifier le Pod GPU</button>
       </div>
       <details>
-        <summary>Optional TURN Relay (strict corporate/university firewalls)</summary>
-        <label class="field">TURN URL<input id="turnUrl" type="text" placeholder="turn:turn.cloudflare.com:3478?transport=tcp"></label>
-        <label class="field">TURN Username<input id="turnUser" type="text"></label>
-        <label class="field">TURN Credential<input id="turnPass" type="password"></label>
+        <summary>Relais TURN optionnel (réseaux d'entreprise ou pare-feu stricts)</summary>
+        <label class="field">URL TURN<input id="turnUrl" type="text" placeholder="turn:turn.cloudflare.com:3478?transport=tcp"></label>
+        <label class="field">Identifiant TURN<input id="turnUser" type="text"></label>
+        <label class="field">Mot de passe TURN<input id="turnPass" type="password"></label>
       </details>
     </section>
 
     <section class="card">
-      <h2>2. Neural Engine &amp; 4K Resolution <span class="tag ok" id="engineLicenseTag">Apache-2.0</span></h2>
-      <label class="field">Model Engine
+      <h2>2. Moteur neuronal et résolution 4K <span class="tag ok" id="engineLicenseTag">Apache-2.0</span></h2>
+      <label class="field">Moteur IA
         <select id="engineSelect">
-          <option value="personalive" selected>PersonaLive — Fast Portrait / Upper-Body (Apache-2.0, ~12 GB)</option>
-          <option value="editalive">EditaLive 14B — Full-Body Causal Streaming (Academic Only, H100)</option>
-          <option value="loopback">Loopback Test — Zero-GPU Connection Check (MIT)</option>
+          <option value="personalive" selected>PersonaLive — Portrait / Buste rapide (Apache-2.0, ~12 Go)</option>
+          <option value="editalive">EditaLive 14B — Corps entier causal (Recherche académique, H100)</option>
+          <option value="loopback">Test Loopback — Vérification sans GPU (MIT)</option>
         </select>
       </label>
-      <div id="engineWarn" class="warn-banner" hidden>EditaLive is Academic Research Only (~48 GB+ VRAM). Use PersonaLive (Apache-2.0) for public or commercial streams.</div>
-      <label class="field">Output Resolution
+      <div id="engineWarn" class="warn-banner" hidden>EditaLive est réservé à la recherche académique (~48 Go+ VRAM). Utilisez PersonaLive (Apache-2.0) pour tout usage public ou commercial.</div>
+      <label class="field">Résolution de sortie
         <select id="resSelect">
-          <option value="720p">720p (1280×720 — Lowest Latency)</option>
-          <option value="1080p">1080p (1920×1080 — Smooth for Zoom / Meet / Teams)</option>
+          <option value="720p">720p (1280×720 — Latence minimale)</option>
+          <option value="1080p">1080p (1920×1080 — Fluide pour Zoom / Meet / Teams)</option>
           <option value="4k" selected>4K (3840×2160 — Real-ESRGAN Compact 4× FP16)</option>
         </select>
       </label>
-      <label class="field">Upscaler
+      <label class="field">Agrandissement (Upscaler)
         <select id="upscalerSelect">
-          <option value="auto" selected>Auto (Real-ESRGAN Compact 4× FP16 on GPU, else Lanczos)</option>
-          <option value="realesrgan">Real-ESRGAN Compact 4× Neural Upscaler (FP16)</option>
-          <option value="lanczos">Fast Lanczos</option>
-          <option value="none">Native Model Resolution</option>
+          <option value="auto" selected>Auto (Real-ESRGAN Compact 4× FP16 sur GPU, sinon Lanczos)</option>
+          <option value="realesrgan">Real-ESRGAN Compact 4× Neuronal (FP16)</option>
+          <option value="lanczos">Lanczos rapide</option>
+          <option value="none">Résolution native du modèle</option>
         </select>
       </label>
-      <label class="field">Optional Clothes / Hair / Style Prompt (EditaLive)
-        <input id="stylePrompt" type="text" maxlength="300" placeholder="Keep exact face, hair, and outfit from reference photo">
+      <label class="field">Prompt optionnel vêtements / coiffure / style (EditaLive)
+        <input id="stylePrompt" type="text" maxlength="300" placeholder="Garder exactement le visage, la coiffure et la tenue de la photo">
       </label>
       <div class="row">
-        <button id="applyCfgBtn" type="button">Apply Live Settings</button>
+        <button id="applyCfgBtn" type="button">Appliquer les réglages en direct</button>
       </div>
     </section>
 
     <section class="card">
-      <h2>3. Consented Photo &amp; Live Stream <span class="tag">Provenance</span></h2>
+      <h2>3. Photo autorisée et diffusion <span class="tag">Provenance</span></h2>
       <div class="row">
-        <button id="photoBtn" type="button">Choose Reference Photo</button>
+        <button id="photoBtn" type="button">Choisir la photo de référence</button>
         <input id="photoFile" type="file" accept="image/*" hidden>
       </div>
-      <div id="photoName" style="font-size: 12px; color: var(--text-muted);">No photo selected yet.</div>
-      <img id="photoPreview" alt="Selected reference photo preview" hidden>
-      <label class="check"><input id="consentPhoto" type="checkbox"> I confirm this photo is of me (or a person who signed consent) and will not be passed off as an unlabelled real appearance.</label>
-      <label class="check"><input id="consentCloud" type="checkbox"> I opt in to stream my live webcam over encrypted transport to the GPU pod I rent and control (RAM/VRAM only, never stored, Virtual label kept).</label>
-      <label class="field">Session Consent Duration
+      <div id="photoName" style="font-size: 12px; color: var(--text-muted);">Aucune photo sélectionnée.</div>
+      <img id="photoPreview" alt="Aperçu de la photo de référence" hidden>
+      <label class="check"><input id="consentPhoto" type="checkbox"> Je confirme que cette photo me représente (ou une personne ayant donné son accord signé) et ne sera pas présentée comme réelle sans mention.</label>
+      <label class="check"><input id="consentCloud" type="checkbox"> J'accepte d'envoyer mon flux webcam chiffré vers le Pod GPU que je loue et contrôle (RAM/VRAM uniquement, jamais stocké, mention virtuelle conservée).</label>
+      <label class="field">Durée du consentement de session
         <select id="consentHours">
-          <option value="1">1 hour</option>
-          <option value="2" selected>2 hours</option>
-          <option value="4">4 hours</option>
-          <option value="12">12 hours</option>
+          <option value="1">1 heure</option>
+          <option value="2" selected>2 heures</option>
+          <option value="4">4 heures</option>
+          <option value="12">12 heures</option>
         </select>
       </label>
       <div class="row">
-        <button id="startBtn" class="btn-primary" type="button">🚀 Start Live GPU Stream</button>
-        <button id="stopBtn" class="btn-danger" type="button" disabled>Stop &amp; Wipe GPU</button>
+        <button id="startBtn" class="btn-primary" type="button">🚀 Lancer le flux GPU en direct</button>
+        <button id="stopBtn" class="btn-danger" type="button" disabled>Arrêter et effacer le GPU</button>
       </div>
     </section>
   </div>
 
-  <p id="status" role="status">Ready.</p>
+  <p id="status" role="status">Prêt.</p>
 </main>
 <script src="/cloud.bundle.js"></script>
 </body>

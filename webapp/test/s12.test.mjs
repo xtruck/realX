@@ -204,8 +204,8 @@ test("the weights are measured on the picture's own units: a wide photo gives th
 
 test("the page has the two new controls, labelled, with the neck note next to them", () => {
   const html = readFileSync(new URL("../src/facemesh/facemesh.html", import.meta.url), "utf8");
-  assert.match(html, /<label>Hair reach <input id="hairReach" type="range" min="30" max="100" value="55"/);
-  assert.match(html, /<label>Mouth patch <input id="mouthPatch" type="range" min="0" max="100" value="50"/);
+  assert.match(html, /<label>(?:Hair reach|Portée cheveux) <input id="hairReach" type="range" min="30" max="100" value="55"/);
+  assert.match(html, /<label>(?:Mouth patch|Zone bouche) <input id="mouthPatch" type="range" min="0" max="100" value="50"/);
   assert.match(html, /id="hairReachNote"/);
   assert.match(html, /id="mouthNote"/);
 });

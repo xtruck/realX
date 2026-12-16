@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>realX • CPU/iGPU Photoreal Full-Body Live Swap</title>
+<title>realX • Studio Photoréaliste Local (Sans GPU)</title>
 <style>
   :root {
     --bg-base: #0a0d14;
@@ -564,179 +564,179 @@
 <main>
   <header class="studio-header">
     <div class="brand-title">
-      <span class="brand-badge">realX • No-GPU</span>
-      <h1>Photoreal Full-Body Live Swap Studio</h1>
+      <span class="brand-badge">realX • Local</span>
+      <h1>Studio Photoréaliste Corps Entier</h1>
     </div>
     <nav class="studio-nav">
-      <a class="nav-link" href="/cloud" title="Connect to a rented NVIDIA H100 pod for 1080p/4K neural full-body streaming">☁️ Cloud H100 GPU</a>
-      <button id="stageOnlyBtn" class="nav-link" type="button" aria-pressed="false" title="Hide controls for OBS Virtual Camera / Zoom / Meet capture (Esc to return)">📡 Clean OBS Stage</button>
+      <a class="nav-link" href="/cloud" title="Se connecter à un GPU Cloud loué (RTX 4090 / H100) pour un rendu neuronal 1080p/4K">☁️ Cloud GPU 4K</a>
+      <button id="stageOnlyBtn" class="nav-link" type="button" aria-pressed="false" title="Masquer les contrôles pour capture OBS / Zoom / Meet (Échap pour revenir)">📡 Scène OBS propre</button>
     </nav>
   </header>
 
   <p class="note">
-    <strong>100% Local CPU + Integrated GPU Engine (No NVIDIA GPU required):</strong> Drives your consented photo(s) across 478 face/iris landmarks, 33 full-body pose joints, and 21-point hand/eating occlusion with directional room relighting and multi-angle whole-head blending. All camera pixels stay strictly on your machine.
+    <strong>Moteur 100 % local CPU + GPU intégré (sans carte NVIDIA requise) :</strong> anime vos photos autorisées sur 478 points visage/iris, 33 articulations corps entier et 21 points mains avec éclairage directionnel et fondu multi-angles. Aucune image de caméra ne quitte votre ordinateur.
   </p>
 
   <!-- One-Click Smart Presets (wired in facemesh.bundle.js under strict CSP) -->
-  <div class="preset-strip" role="group" aria-label="Smart Presets">
-    <span class="preset-label">MODES:</span>
-    <button type="button" class="preset-pill" data-preset="fullbody">🔥 Full Body Photoreal</button>
-    <button type="button" class="preset-pill active" data-preset="balanced">⚖️ Face & Hair</button>
+  <div class="preset-strip" role="group" aria-label="Préréglages rapides">
+    <span class="preset-label">MODES :</span>
+    <button type="button" class="preset-pill" data-preset="fullbody">🔥 Corps entier photoréaliste</button>
+    <button type="button" class="preset-pill active" data-preset="balanced">⚖️ Visage et cheveux</button>
     <button type="button" class="preset-pill" data-preset="turbo">⚡ Turbo 30+ FPS</button>
-    <button type="button" class="preset-pill" data-preset="meeting">💼 Clean Video Call</button>
+    <button type="button" class="preset-pill" data-preset="meeting">💼 Appel vidéo propre</button>
   </div>
 
   <div id="wrap">
     <div id="stage">
-      <video id="cam" muted playsinline aria-label="Your camera"></video>
-      <canvas id="face" aria-label="Your photo drawn on your face"></canvas>
-      <canvas id="overlay" aria-label="Face mesh drawn over your camera picture"></canvas>
+      <video id="cam" muted playsinline aria-label="Votre caméra"></video>
+      <canvas id="face" aria-label="Votre photo projetée sur votre visage"></canvas>
+      <canvas id="overlay" aria-label="Maillage facial superposé à la caméra"></canvas>
     </div>
-    <div id="badge" hidden>Virtual face: photo mapped to live face</div>
-    <div id="live" hidden>LIVE 00:00</div>
+    <div id="badge" hidden>Virtual face : photo appliquée en direct</div>
+    <div id="live" hidden>EN DIRECT 00:00</div>
     <div id="toast" role="status" hidden></div>
-    <div id="fsHint">Press Esc to leave full screen</div>
+    <div id="fsHint">Appuyez sur Échap pour quitter le plein écran</div>
 
     <!-- Floating Monitor QuickBar -->
-    <div class="monitor-quickbar" role="toolbar" aria-label="Quick Actions">
-      <button id="qbPhoto" type="button" class="quick-btn" title="Choose Photo">📷 Photo</button>
-      <button id="qbFullBody" type="button" class="quick-btn" title="Enable Full Body Photoreal">🔥 Full Body</button>
-      <button id="qbEyes" type="button" class="quick-btn" title="Toggle Live Eyes Cutout">👁️ Eyes</button>
-      <button id="qbMirror" type="button" class="quick-btn" title="Toggle Mirror View">🪞 Mirror</button>
-      <button id="qbTurbo" type="button" class="quick-btn" title="Low-CPU Turbo Mode">⚡ Turbo</button>
-      <button id="qbStage" type="button" class="quick-btn" title="Clean OBS Stage for Video Calls (Esc to return)">📡 OBS Stage</button>
+    <div class="monitor-quickbar" role="toolbar" aria-label="Actions rapides">
+      <button id="qbPhoto" type="button" class="quick-btn" title="Choisir une photo">📷 Photo</button>
+      <button id="qbFullBody" type="button" class="quick-btn" title="Activer le mode corps entier">🔥 Corps entier</button>
+      <button id="qbEyes" type="button" class="quick-btn" title="Afficher vos vrais yeux">👁️ Yeux</button>
+      <button id="qbMirror" type="button" class="quick-btn" title="Inverser la vue miroir">🪞 Miroir</button>
+      <button id="qbTurbo" type="button" class="quick-btn" title="Mode Turbo léger">⚡ Turbo</button>
+      <button id="qbStage" type="button" class="quick-btn" title="Scène OBS propre pour appels vidéo (Échap pour revenir)">📡 Scène OBS</button>
     </div>
   </div>
 
   <!-- HUD Telemetry -->
   <div id="hud" role="status">
-    <div>FPS<b id="fps">-</b></div>
-    <div>Face Detection<b id="found">-</b></div>
-    <div>Latency (ms)<b id="ms">-</b></div>
-    <div>Backend<b id="delegate">-</b></div>
-    <div>Photo Consent<b id="consentState">none</b></div>
+    <div>Images/s (FPS)<b id="fps">-</b></div>
+    <div>Détection visage<b id="found">-</b></div>
+    <div>Latence (ms)<b id="ms">-</b></div>
+    <div>Moteur<b id="delegate">-</b></div>
+    <div>Consentement photo<b id="consentState">aucun</b></div>
   </div>
 
   <div class="control-grid">
     <!-- Camera & Photo Panel -->
     <div class="panel-card">
-      <h3>📷 Photo & Camera Source</h3>
+      <h3>📷 Photo et source caméra</h3>
       <div class="btn-row">
-        <button id="photoBtn" class="btn-primary" type="button">Choose my photo</button>
-        <button id="photoClear" class="btn-danger" type="button">Remove photo</button>
-        <button id="full" type="button">Full screen</button>
-        <button id="mirror" type="button" aria-pressed="true">Mirror</button>
-        <button id="stop" type="button">Stop</button>
-<button id="vcamBtn" type="button" aria-pressed="false" title="Send this picture to a virtual camera for Zoom, Meet, Teams or OBS (needs OBS Studio and pyvirtualcam). Shows a visible label; black while no photo is drawn.">🎥 Virtual camera (Zoom/Meet)</button>
+        <button id="photoBtn" class="btn-primary" type="button">Choisir ma photo</button>
+        <button id="photoClear" class="btn-danger" type="button">Retirer la photo</button>
+        <button id="full" type="button">Plein écran</button>
+        <button id="mirror" type="button" aria-pressed="true">Miroir</button>
+        <button id="stop" type="button">Arrêter</button>
+<button id="vcamBtn" type="button" aria-pressed="false" title="Envoyer cette image vers la caméra virtuelle pour Zoom, Meet, Teams ou OBS (nécessite OBS Studio et pyvirtualcam).">🎥 Caméra virtuelle (Zoom/Meet)</button>
       </div>
       <input id="photoFile" type="file" accept="image/*" hidden>
       
       <div class="btn-row">
-        <button id="anglesBtn" type="button" aria-pressed="false" aria-describedby="anglesNote">Multi-angle photos</button>
-        <button id="smooth" type="button" aria-pressed="true">Smoothing</button>
+        <button id="anglesBtn" type="button" aria-pressed="false" aria-describedby="anglesNote">Photos multi-angles</button>
+        <button id="smooth" type="button" aria-pressed="true">Lissage</button>
       </div>
 
-      <div id="gallery" hidden role="group" aria-label="Your photos"></div>
+      <div id="gallery" hidden role="group" aria-label="Vos photos"></div>
 
       <div id="angleBar" hidden style="margin-top: 10px;">
-        <button id="angleAdd" class="btn-primary" type="button" disabled aria-describedby="anglesNote">+ Add side angle</button>
+        <button id="angleAdd" class="btn-primary" type="button" disabled aria-describedby="anglesNote">+ Ajouter un angle latéral</button>
         <input id="angleFile" type="file" accept="image/*" hidden>
       </div>
-      <div id="angles" hidden role="group" aria-label="Your side photos"></div>
+      <div id="angles" hidden role="group" aria-label="Vos photos de profil"></div>
     </div>
 
     <!-- Face & Relighting Panel -->
     <div class="panel-card">
-      <h3>👤 Face Relighting & Details</h3>
+      <h3>👤 Éclairage et détails du visage</h3>
       <div class="btn-row">
-        <button id="keepFace" type="button" aria-pressed="true">Keep live mouth & eyes</button>
-        <button id="eyesBtn" type="button" aria-pressed="false">Live eyes</button>
-        <button id="softBtn" type="button" aria-pressed="false">Soft edges</button>
-        <button id="seamBtn" type="button" aria-pressed="false">Clean the edges</button>
-        <button id="glassesBtn" type="button" aria-pressed="false">Hide glasses</button>
+        <button id="keepFace" type="button" aria-pressed="true">Garder bouche et yeux réels</button>
+        <button id="eyesBtn" type="button" aria-pressed="false">Yeux réels</button>
+        <button id="softBtn" type="button" aria-pressed="false">Bords doux</button>
+        <button id="seamBtn" type="button" aria-pressed="false">Nettoyer les raccords</button>
+        <button id="glassesBtn" type="button" aria-pressed="false">Masquer les lunettes</button>
       </div>
 
       <div class="slider-group">
-        <label>Colour match <input id="match" type="range" min="0" max="100" value="100" step="5"> <span id="matchValue">100%</span></label>
-        <label>Match the webcam's look <input id="webcamLook" type="range" min="0" max="100" value="60" step="10"> <span id="webcamLookValue">60%</span></label>
-        <label>Mouth patch <input id="mouthPatch" type="range" min="0" max="100" value="50" step="10"> <span id="mouthPatchValue">50%</span></label>
-        <label>Photo face shape <input id="shape" type="range" min="0" max="100" value="70" step="5"> <span id="shapeValue">70%</span></label>
-        <label>Hold the mask when turning <input id="hold" type="range" min="0" max="100" value="100" step="10"> <span id="holdValue">100%</span></label>
+        <label>Accord des couleurs <input id="match" type="range" min="0" max="100" value="100" step="5"> <span id="matchValue">100%</span></label>
+        <label>Rendu webcam <input id="webcamLook" type="range" min="0" max="100" value="60" step="10"> <span id="webcamLookValue">60%</span></label>
+        <label>Zone bouche <input id="mouthPatch" type="range" min="0" max="100" value="50" step="10"> <span id="mouthPatchValue">50%</span></label>
+        <label>Forme visage photo <input id="shape" type="range" min="0" max="100" value="70" step="5"> <span id="shapeValue">70%</span></label>
+        <label>Maintien en rotation <input id="hold" type="range" min="0" max="100" value="100" step="10"> <span id="holdValue">100%</span></label>
       </div>
     </div>
 
     <!-- Whole Head & Hair Panel -->
     <div class="panel-card">
-      <h3>✂️ Whole Head & Hair</h3>
+      <h3>✂️ Tête entière et cheveux</h3>
       <div class="btn-row">
-        <button id="headBtn" type="button" aria-pressed="false" aria-describedby="headNote">Whole head (hair/ears/neck)</button>
-        <button id="hairBtn" type="button" aria-pressed="false" aria-describedby="hairNote">Moving hair physics</button>
+        <button id="headBtn" type="button" aria-pressed="false" aria-describedby="headNote">Tête entière (cheveux/oreilles/cou)</button>
+        <button id="hairBtn" type="button" aria-pressed="false" aria-describedby="hairNote">Physique des cheveux</button>
       </div>
 
       <div class="slider-group">
-        <label>Hair reach <input id="hairReach" type="range" min="30" max="100" value="55" step="5"> <span id="hairReachValue">55%</span></label>
-        <label>Hair halo <input id="hairHalo" type="range" min="0" max="100" value="0" step="10"> <span id="hairHaloValue">0%</span></label>
+        <label>Portée cheveux <input id="hairReach" type="range" min="30" max="100" value="55" step="5"> <span id="hairReachValue">55%</span></label>
+        <label>Halo cheveux <input id="hairHalo" type="range" min="0" max="100" value="0" step="10"> <span id="hairHaloValue">0%</span></label>
       </div>
     </div>
 
     <!-- Body & Hands Panel -->
     <div class="panel-card">
-      <h3>👔 Body, Clothing & Hands</h3>
+      <h3>👔 Corps, vêtements et mains</h3>
       <div class="btn-row">
-        <button id="bodyBtn" type="button" aria-pressed="false" aria-describedby="bodyNote">Body and clothes puppet</button>
-        <button id="handsTop" type="button" aria-pressed="false" aria-describedby="handsNote">Show hands on top</button>
-        <button id="skinBtn" type="button" aria-pressed="false" aria-describedby="handsNote">Match hand skin</button>
-        <button id="hideHands" type="button" aria-pressed="false">Hide face on hand cover</button>
+        <button id="bodyBtn" type="button" aria-pressed="false" aria-describedby="bodyNote">Corps et vêtements animés</button>
+        <button id="handsTop" type="button" aria-pressed="false" aria-describedby="handsNote">Mains au premier plan</button>
+        <button id="skinBtn" type="button" aria-pressed="false" aria-describedby="handsNote">Adapter teint des mains</button>
+        <button id="hideHands" type="button" aria-pressed="false">Masquer visage si main devant</button>
       </div>
 
       <div class="slider-group">
-        <label>Cover clothes <input id="coverClothes" type="range" min="0" max="40" value="0" step="5"> <span id="coverClothesValue">0%</span></label>
-        <label>Hand reach <input id="handReach" type="range" min="50" max="200" value="100" step="10"> <span id="handReachValue">100%</span></label>
-        <label>Grip reach <input id="gripReach" type="range" min="0" max="200" value="100" step="10"> <span id="gripReachValue">100%</span></label>
+        <label>Couverture vêtements <input id="coverClothes" type="range" min="0" max="40" value="0" step="5"> <span id="coverClothesValue">0%</span></label>
+        <label>Portée des mains <input id="handReach" type="range" min="50" max="200" value="100" step="10"> <span id="handReachValue">100%</span></label>
+        <label>Portée de prise <input id="gripReach" type="range" min="0" max="200" value="100" step="10"> <span id="gripReachValue">100%</span></label>
       </div>
 
       <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-        <select id="stainKind" aria-label="What to spill">
-          <option value="juice">Juice</option>
-          <option value="coffee">Coffee</option>
+        <select id="stainKind" aria-label="Effet de tache">
+          <option value="juice">Jus</option>
+          <option value="coffee">Café</option>
           <option value="sauce">Sauce</option>
-          <option value="water">Water</option>
+          <option value="water">Eau</option>
         </select>
-        <button id="spillBtn" type="button" aria-describedby="effectsNote">Spill effect</button>
-        <button id="cleanBtn" type="button">Clean shirt</button>
-        <button id="messyBtn" type="button" aria-pressed="false" aria-describedby="effectsNote">Messy eating</button>
+        <button id="spillBtn" type="button" aria-describedby="effectsNote">Effet éclaboussure</button>
+        <button id="cleanBtn" type="button">Nettoyer le haut</button>
+        <button id="messyBtn" type="button" aria-pressed="false" aria-describedby="effectsNote">Effet repas</button>
       </div>
     </div>
   </div>
 
   <!-- Debug & Mesh Visualization -->
   <div class="panel-card diag-panel" style="margin-bottom: 20px;">
-    <h3>🛠️ Diagnostic & Mesh Overlays</h3>
+    <h3>🛠️ Diagnostic et maillage</h3>
     <div class="btn-row">
-      <button id="wire" type="button" aria-pressed="true">Mesh wireframe</button>
-      <button id="points" type="button" aria-pressed="false">Landmark points</button>
-      <button id="go" type="button" disabled>Measure 10s benchmark</button>
-      <span id="gate">measuring</span>
+      <button id="wire" type="button" aria-pressed="true">Maillage filaire</button>
+      <button id="points" type="button" aria-pressed="false">Points de repère</button>
+      <button id="go" type="button" disabled>Mesurer (10 s)</button>
+      <span id="gate">mesure</span>
     </div>
   </div>
 
   <!-- Consent Dialog -->
   <div id="consent" hidden role="group" aria-labelledby="consentTitle">
-    <h2 id="consentTitle">Verify & Authorize Photo Consent</h2>
+    <h2 id="consentTitle">Vérifier et autoriser le consentement photo</h2>
     <p id="consentTerms" style="font-size: 13px; color: var(--text-muted);"></p>
-    <label id="qualityOverrideRow" hidden><input id="qualityOverride" type="checkbox"> I have reviewed the quality recommendations and authorize this photo.</label>
-    <label><input id="consentAttest" type="checkbox"> I confirm that I own and consent to using this photo.</label>
-    <label>Session Duration:
+    <label id="qualityOverrideRow" hidden><input id="qualityOverride" type="checkbox"> J'ai consulté les recommandations de qualité et j'autorise cette photo.</label>
+    <label><input id="consentAttest" type="checkbox"> Je confirme que cette photo m'appartient (ou est autorisée) et je consens à son utilisation.</label>
+    <label>Durée de session :
       <select id="consentHours">
-        <option value="1">1 hour</option>
-        <option value="2" selected>2 hours</option>
-        <option value="4">4 hours</option>
-        <option value="12">12 hours</option>
+        <option value="1">1 heure</option>
+        <option value="2" selected>2 heures</option>
+        <option value="4">4 heures</option>
+        <option value="12">12 heures</option>
       </select>
     </label>
     <div style="margin-top: 12px; display: flex; gap: 8px;">
-      <button id="consentOk" class="btn-primary" type="button" disabled>Authorize & Apply</button>
-      <button id="consentNo" type="button">Cancel</button>
+      <button id="consentOk" class="btn-primary" type="button" disabled>Autoriser et appliquer</button>
+      <button id="consentNo" type="button">Annuler</button>
     </div>
   </div>
 
@@ -746,36 +746,36 @@
 
   <!-- Technical Notes in Accordions -->
   <details class="info-box" id="headNote">
-    <summary>Whole Head & Segmentation Details (off by default)</summary>
-    Hair, ears, the top of the forehead and the neck also come from your photo, softly blended. Off by default.
+    <summary>Détails Tête entière et segmentation (désactivé par défaut)</summary>
+    Les cheveux, oreilles, le haut du front et le cou proviennent aussi de votre photo avec un fondu doux.
   </details>
   <details class="info-box" id="hairReachNote">
-    <summary>Hair Reach Details</summary>
-    How far the photo's head reaches above your face.
+    <summary>Détails Portée des cheveux</summary>
+    Ajuste jusqu'où les cheveux de la photo recouvrent le haut de votre tête.
   </details>
   <details class="info-box" id="mouthNote">
-    <summary>Mouth Patch Details</summary>
-    How much of your live mouth shows when it is open.
+    <summary>Détails Zone bouche</summary>
+    Contrôle la visibilité de votre bouche réelle lorsqu'elle s'ouvre.
   </details>
   <details class="info-box" id="webcamLookNote">
-    <summary>Match Webcam Look Details</summary>
-    The photo is softened, given your webcam's grain and contrast.
+    <summary>Détails Rendu webcam</summary>
+    Adapte la netteté, le grain et le contraste de la photo à ceux de votre webcam.
   </details>
   <details class="info-box" id="bodyNote">
-    <summary>Body & Clothes Puppet Details (off by default)</summary>
-    Warped via MediaPipe Pose (33 points) linear blend skinning across shoulders, elbows, and wrists.
+    <summary>Détails Corps et vêtements (désactivé par défaut)</summary>
+    Anime les épaules, coudes et poignets via MediaPipe Pose (33 points).
   </details>
   <details class="info-box" id="handsNote">
-    <summary>Hand Layering & Grip Details (off by default)</summary>
-    Renders live hands and held objects over the photo's body using MediaPipe Hand tracking.
+    <summary>Détails Mains au premier plan (désactivé par défaut)</summary>
+    Affiche vos vraies mains et les objets tenus devant le corps de la photo via MediaPipe Hands.
   </details>
   <details class="info-box" id="anglesNote">
-    <summary>Multi-Angle Photo Advice (off by default)</summary>
-    Provide 15° to 45° angled selfies of yourself for seamless profile and head-turn rendering.
+    <summary>Conseils Photos multi-angles (désactivé par défaut)</summary>
+    Ajoutez des photos tournées de 15° à 45° pour un meilleur rendu de profil.
   </details>
   <details class="info-box" id="effectsNote">
-    <summary>Interactive Simulation Details</summary>
-    Physics-based stains, spills, and mouth food crumb simulations.
+    <summary>Détails Simulations interactives</summary>
+    Simulations physiques de taches, éclaboussures et miettes sur les vêtements.
   </details>
 </main>
 <script src="/facemesh.bundle.js"></script>

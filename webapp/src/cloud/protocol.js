@@ -35,7 +35,7 @@ export function isTcpOnlyProxyUrl(podUrl) {
   if (typeof podUrl !== "string") return false;
   try {
     const host = new URL(podUrl).hostname.toLowerCase();
-    return host.endsWith(".proxy.runpod.net") || host.endsWith(".trycloudflare.com") || host.endsWith(".ngrok-free.app");
+    return host.endsWith(".proxy.runpod.net") || host.endsWith(".modal.run") || host.endsWith(".trycloudflare.com") || host.endsWith(".ngrok-free.app");
   } catch {
     return false;
   }

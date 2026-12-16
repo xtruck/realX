@@ -94,7 +94,7 @@ function outputElement() {
 function syncVcamButton() {
   const on = vcam.active;
   $("vcamBtn").setAttribute("aria-pressed", String(on));
-  $("vcamBtn").textContent = on ? "🎥 Virtual camera: ON" : "🎥 Virtual camera (Zoom/Meet)";
+  $("vcamBtn").textContent = on ? "🎥 Caméra virtuelle : ACTIVE" : "🎥 Caméra virtuelle (Zoom/Meet)";
 }
 
 function endVcamPump() {
@@ -107,7 +107,7 @@ async function toggleVcam() {
     endVcamPump();
     await vcam.stop();
     syncVcamButton();
-    setStatus("Virtual camera stopped.");
+    setStatus("Caméra virtuelle arrêtée.");
     return;
   }
   $("vcamBtn").disabled = true;
@@ -119,7 +119,7 @@ async function toggleVcam() {
     const el = outputElement();
     if (el) vcam.pushSource(el);
   }, 1000 / 24);
-  setStatus("Virtual camera on: pick \"OBS Virtual Camera\" in Zoom, Meet, Teams or WhatsApp. It shows the GPU picture only while the stream is live; otherwise it is black.", "ok");
+  setStatus("Caméra virtuelle active : sélectionnez \"OBS Virtual Camera\" dans Zoom, Meet, Teams ou WhatsApp. L'image GPU est envoyée uniquement pendant le direct.", "ok");
 }
 
 function renderHealth(h) {
@@ -140,7 +140,7 @@ function renderHealth(h) {
 }
 
 async function checkPod() {
-  setStatus("Checking H100 Cloud GPU worker...");
+  setStatus("Vérification du Pod Cloud GPU...");
   try {
     const t0 = performance.now();
     const resp = await podFetch("/api/health");
@@ -152,13 +152,13 @@ async function checkPod() {
     podChecked = true;
     refreshReadiness();
     const transport = h.ws_ready ? "WSS 4K + WebRTC" : (h.webrtc_ready ? "WebRTC" : "HTTP fallback");
-    setStatus(`Connected to ${h.gpu.name} — ${h.engine_detail} | Upscaler: ${h.upscaler_backend || "lanczos"} (RTT ${rtt} ms, ${transport}).`, "ok");
-    showToast(`Pod online: ${h.gpu.name}`);
+    setStatus(`Connecté à ${h.gpu.name} — ${h.engine_detail} | Upscaler : ${h.upscaler_backend || "lanczos"} (latence ${rtt} ms, ${transport}).`, "ok");
+    showToast(`Pod en ligne : ${h.gpu.name}`);
     return h;
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
     probe.error = msg;
-    setStatus(`Could not reach Cloud GPU pod: ${msg}`, "err");
+    setStatus(`Impossible de joindre le Pod Cloud GPU : ${msg}`, "err");
     return null;
   }
 }
@@ -488,9 +488,9 @@ function refreshRentalQuote() {
   const mins = Number($("rentMinutes").value || 15);
   const q = estimateGpuCost(tierId, mins);
   if (!q.ok) return;
-  const label = mins >= 60 ? `${mins / 60}h` : `${mins} min`;
-  $("quoteLabel").textContent = `${q.tierName} • ${label} estimate`;
-  $("rentQuote").textContent = q.usd === 0 ? "$0.00" : `~$${q.usd.toFixed(2)}`;
+  const label = mins >= 60 ? `${mins / 60} h` : `${mins} min`;
+  $("quoteLabel").textContent = `${q.tierName} • estimation ${label}`;
+  $("rentQuote").textContent = q.usd === 0 ? "0,00 $" : `~${q.usd.toFixed(2).replace(".", ",")} $`;
 }
 
 function refreshEngineInfo() {
@@ -500,11 +500,11 @@ function refreshEngineInfo() {
   const tag = $("engineLicenseTag");
   const warn = $("engineWarn");
   if (eng === "editalive") {
-    tag.textContent = "Academic Only";
+    tag.textContent = "Recherche uniquement";
     tag.classList.remove("ok");
     warn.hidden = false;
   } else if (eng === "loopback") {
-    tag.textContent = "MIT • Free";
+    tag.textContent = "MIT • Gratuit";
     tag.classList.add("ok");
     warn.hidden = true;
   } else {
@@ -533,11 +533,11 @@ async function rentRunpodPod() {
   const tierId = $("rentTier").value;
   const engine = $("engineSelect").value;
   if (!apiKey) {
-    setStatus("Paste your RunPod API key first (kept in memory only).", "err");
+    setStatus("Collez d'abord votre clé API RunPod (conservée en mémoire uniquement).", "err");
     return;
   }
   $("rentBtn").disabled = true;
-  setStatus("Provisioning RunPod GPU pod...");
+  setStatus("Création du Pod GPU sur RunPod...");
   try {
     const resp = await fetch("/api/cloud/provision", {
       method: "POST",
@@ -552,13 +552,13 @@ async function rentRunpodPod() {
     podChecked = false;
     $("terminatePodBtn").hidden = false;
     const info = $("activePodInfo");
-    info.textContent = `Active Pod ${data.pod_id} (${data.gpu}) — run the Setup Command inside the pod terminal, then click Check GPU Pod.`;
+    info.textContent = `Pod actif ${data.pod_id} (${data.gpu}) — collez la commande d'installation dans le terminal du Pod, puis cliquez sur Vérifier le Pod GPU.`;
     info.hidden = false;
     refreshReadiness();
-    setStatus(`Pod ${data.pod_id} created! Paste the Setup Command in your pod terminal, then click Check GPU Pod.`, "ok");
-    showToast(`Pod ${data.pod_id} launched`);
+    setStatus(`Pod ${data.pod_id} créé ! Collez la commande d'installation dans le terminal du Pod, puis cliquez sur Vérifier le Pod GPU.`, "ok");
+    showToast(`Pod ${data.pod_id} démarré`);
   } catch (err) {
-    setStatus(`Could not launch pod: ${err && err.message ? err.message : err}`, "err");
+    setStatus(`Impossible de démarrer le Pod : ${err && err.message ? err.message : err}`, "err");
   } finally {
     $("rentBtn").disabled = false;
   }
@@ -579,13 +579,13 @@ async function terminateRunpodPod() {
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || data.detail || `${resp.status}`);
-    setStatus(`Pod ${activePodId} terminated — billing stopped.`, "ok");
-    showToast("Pod terminated");
+    setStatus(`Pod ${activePodId} supprimé — facturation arrêtée.`, "ok");
+    showToast("Pod supprimé");
     activePodId = "";
     $("terminatePodBtn").hidden = true;
     $("activePodInfo").hidden = true;
   } catch (err) {
-    setStatus(`Could not terminate pod: ${err && err.message ? err.message : err}`, "err");
+    setStatus(`Impossible de supprimer le Pod : ${err && err.message ? err.message : err}`, "err");
   } finally {
     $("terminatePodBtn").disabled = false;
   }
@@ -605,7 +605,7 @@ function wireUi() {
     thumb.src = URL.createObjectURL(f);
     thumb.hidden = false;
     refreshReadiness();
-    setStatus("Reference photo ready. Confirm the consent checkboxes and click Start Live GPU Stream.");
+    setStatus("Photo de référence prête. Cochez les deux cases de consentement puis cliquez sur Lancer le flux GPU en direct.");
   });
   $("pipBtn").addEventListener("click", (e) => {
     const show = localVideo.hidden;
@@ -622,9 +622,9 @@ function wireUi() {
     const cmd = $("bootstrapCmd").textContent || "";
     try {
       await navigator.clipboard.writeText(cmd);
-      showToast("Setup command copied to clipboard");
+      showToast("Commande d'installation copiée");
     } catch {
-      setStatus("Select and copy the setup command manually.", "err");
+      setStatus("Sélectionnez et copiez la commande manuellement.", "err");
     }
   });
   $("rentBtn").addEventListener("click", rentRunpodPod);
@@ -674,4 +674,4 @@ function wireUi() {
 }
 
 wireUi();
-setStatus("Enter your RunPod / Vast.ai H100 Pod URL and Access Token to connect.");
+setStatus("Louez un GPU via RunPod/Vast.ai ou saisissez l'URL et le jeton de votre Pod pour vous connecter.");

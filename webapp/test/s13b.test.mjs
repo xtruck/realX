@@ -50,7 +50,7 @@ test("the block never reads camera pixels back to JavaScript", () => {
 
 test("the page has the slider, labelled, default 60%, wired to the compositor", () => {
   const html = readFileSync(new URL("../src/facemesh/facemesh.html", import.meta.url), "utf8");
-  assert.match(html, /<label>Match the webcam's look <input id="webcamLook" type="range" min="0" max="100" value="60"/);
+  assert.match(html, /<label>(?:Match the webcam's look|Rendu webcam) <input id="webcamLook" type="range" min="0" max="100" value="60"/);
   assert.match(html, /id="webcamLookValue">60%/);
   assert.match(html, /id="webcamLookNote"/);
   const page = readFileSync(new URL("../src/facemesh/page.js", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
