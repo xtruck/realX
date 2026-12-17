@@ -60,6 +60,17 @@ BITRATE_KBPS: dict[str, int] = {
     "4k": 28000,
 }
 
+WS_JPEG_QUALITY: dict[str, int] = {
+    "720p": 74,
+    "1080p": 78,
+    "4k": 82,
+}
+
+
+def jpeg_quality_for_resolution(resolution: str) -> int:
+    """Return balanced JPEG quality per resolution so tunnels stay fast without visible blocking."""
+    return WS_JPEG_QUALITY.get(resolution, 76)
+
 
 def inject_video_bitrate_sdp(sdp: str, resolution: str) -> str:
     """Inject bandwidth hint (`b=AS:<kbps>`) under m=video so WebRTC does not crush 1080p/4K streams."""
@@ -286,7 +297,7 @@ def create_app(
                     if bgr is None or bgr.size == 0:
                         return None
                     out = pipeline.process_frame(bgr)
-                    quality = 86 if pipeline.resolution == "4k" else 88
+                    quality = jpeg_quality_for_resolution(pipeline.resolution)
                     ok, enc = cv2.imencode(".jpg", out, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
                     return enc.tobytes() if ok else None
 

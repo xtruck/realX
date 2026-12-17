@@ -77,6 +77,7 @@ test("cloud.html has strict CSP compliance (zero inline scripts or onclick handl
   assert.ok(html.includes('id="transportSelect"') && html.includes('value="wss"'));
   assert.ok(html.includes('value="editalive"') && html.includes('value="personalive"') && html.includes('value="4k"'));
   assert.ok(html.includes('value="personalive" selected'), "Apache-2.0 PersonaLive is the default engine");
+  assert.ok(html.includes('value="720p" selected'), "720p is the default resolution for smooth T4/4090 streaming");
   assert.ok(html.includes('id="rentTier"') && html.includes('id="rentBtn"') && html.includes('id="terminatePodBtn"'));
 });
 

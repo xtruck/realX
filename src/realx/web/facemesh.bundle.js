@@ -305,8 +305,8 @@ void main() {
     float cL = spotJ(u_cam, u_lp[2], u_jr), cR = spotJ(u_cam, u_lp[3], u_jr), pL = spotJ(u_photo, u_pp[2], u_jr), pR = spotJ(u_photo, u_pp[3], u_jr);
     float live = spotJ(u_cam, u_lp[4], u_jr) / max(0.5 * (cL + cR), 0.03), ref = spotJ(u_photo, u_pp[4], u_jr) / max(0.5 * (pL + pR), 0.03);
     float nearChin = 1.0 - smoothstep(chinY, chinY + 1.2 * fh, v_uv.y);
-    float roomGain = mix(1.0, clamp((cL + cR) / max(pL + pR, 0.06), 0.78, 1.25), 0.45 * u_join);
-    float sideTilt = clamp((cR - cL) / max(cL + cR, 0.06), -0.35, 0.35) * clamp((v_uv.x - 0.5) * 2.0, -1.0, 1.0) * 0.28 * u_join;
+    float roomGain = mix(1.0, clamp((cL + cR) / max(pL + pR, 0.06), 0.92, 1.12), 0.25 * u_join);
+    float sideTilt = clamp((cR - cL) / max(cL + cR, 0.06), -0.35, 0.35) * clamp((v_uv.x - 0.5) * 2.0, -1.0, 1.0) * 0.18 * u_join;
     col = clamp(col * roomGain * mix(1.0, clamp(live / max(ref, 0.05), 0.85, 1.15), nearChin * u_join) * (1.0 + sideTilt), 0.0, 1.0);
   }
   // ---- end S14 join ----

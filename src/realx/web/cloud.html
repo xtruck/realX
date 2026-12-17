@@ -139,7 +139,7 @@
     <div>Images/s (FPS)<b id="hudFps">-</b></div>
     <div>Calcul (ms)<b id="hudLatency">-</b></div>
     <div>Latence réseau<b id="hudRtt">-</b></div>
-    <div>Résolution<b id="hudRes">4K</b></div>
+    <div>Résolution<b id="hudRes">720P</b></div>
     <div>Moteur<b id="hudEngine">personalive</b></div>
   </div>
 
@@ -233,9 +233,9 @@
       <div id="engineWarn" class="warn-banner" hidden>EditaLive est réservé à la recherche académique (~48 Go+ VRAM). Utilisez PersonaLive (Apache-2.0) pour tout usage public ou commercial.</div>
       <label class="field">Résolution de sortie
         <select id="resSelect">
-          <option value="720p">720p (1280×720 — Latence minimale)</option>
+          <option value="720p" selected>720p (1280×720 — Recommandé : rapide sur T4 / 4090)</option>
           <option value="1080p">1080p (1920×1080 — Fluide pour Zoom / Meet / Teams)</option>
-          <option value="4k" selected>4K (3840×2160 — Real-ESRGAN Compact 4× FP16)</option>
+          <option value="4k">4K (3840×2160 — Real-ESRGAN Compact 4× FP16 sur H100)</option>
         </select>
       </label>
       <label class="field">Agrandissement (Upscaler)

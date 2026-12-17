@@ -38,7 +38,7 @@ const probe = (window.__cloud = {
   connected: false,
   mode: "none",
   engine: "personalive",
-  resolution: "4k",
+  resolution: "720p",
   upscaler: "-",
   gpu: "-",
   fps: 0,
@@ -235,7 +235,9 @@ async function startWssBinaryStream() {
         return;
       }
       if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
-        scratch.width = Math.min(832, localVideo.videoWidth);
+        const maxW = $("engineSelect").value === "personalive" ? 640 : 832;
+        const jpegQ = probe.rttMs > 250 ? 0.62 : 0.72;
+        scratch.width = Math.min(maxW, localVideo.videoWidth);
         scratch.height = Math.round(scratch.width * (localVideo.videoHeight / localVideo.videoWidth));
         sctx.drawImage(localVideo, 0, 0, scratch.width, scratch.height);
         inFlight = true;
@@ -245,7 +247,7 @@ async function startWssBinaryStream() {
           } else {
             inFlight = false;
           }
-        }, "image/jpeg", 0.80);
+        }, "image/jpeg", jpegQ);
       } else {
         setTimeout(sendNextFrame, 50);
       }
@@ -276,7 +278,7 @@ async function startWssBinaryStream() {
         fallbackImg.src = url;
         if (prevUrl) URL.revokeObjectURL(prevUrl);
         prevUrl = url;
-        if (wsLoopActive && streamActive) setTimeout(sendNextFrame, 10);
+        if (wsLoopActive && streamActive) requestAnimationFrame(sendNextFrame);
       }
     };
     sock.onerror = () => {
