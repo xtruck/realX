@@ -82,3 +82,14 @@ def test_root_serves_photoreal_studio_and_avatars_are_removed(srv):
     assert get(srv, "/avatar")[0] == 404
     assert get(srv, "/avatar/model.vrm")[0] == 404
     assert get(srv, "/dock")[0] == 404
+
+
+def test_only_the_gpu_studio_page_may_reach_a_pod_and_the_plain_studio_stays_closed(srv):
+    _, plain, _ = get(srv, "/facemesh")
+    assert "connect-src 'self';" in plain["content-security-policy"]
+    assert "https:" not in plain["content-security-policy"]
+    status, gpu, body = get(srv, "/facemesh-gpu")
+    assert status == 200 and b"/facemesh.bundle.js" in body
+    csp = gpu["content-security-policy"]
+    assert "connect-src 'self' https: wss:" in csp and "'unsafe-eval'" not in csp and "script-src 'self' 'wasm-unsafe-eval'" in csp
+    assert get(srv, "/facemesh-gpu", token=False)[0] == 401

@@ -71,6 +71,14 @@ def studio_csp() -> str:
     )
 
 
+def studio_gpu_csp() -> str:
+    """The studio's CSP plus connections to the user's rented pod. Served only on /facemesh-gpu, so the plain studio stays closed."""
+    return studio_csp().replace(
+        "connect-src 'self';",
+        "connect-src 'self' https: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*;",
+    )
+
+
 def cloud_csp() -> str:
     """Strict CSP for the Cloud H100 Live Studio: allows HTTPS/WSS/localhost signaling to the user's rented pod."""
     return (
@@ -471,7 +479,7 @@ def make_handler(engine: Engine, port_getter, token: str):
             if source is None:
                 return self._deny(401, "access token required")
             path = urlparse(self.path).path
-            if source == "query" and path in ("/", "/facemesh", "/cloud"):
+            if source == "query" and path in ("/", "/facemesh", "/facemesh-gpu", "/cloud"):
                 return self._adopt_token(path)
             if path in ("/", "/facemesh"):
                 self._static(
@@ -479,6 +487,16 @@ def make_handler(engine: Engine, port_getter, token: str):
                     "text/html; charset=utf-8",
                     (
                         ("Content-Security-Policy", studio_csp()),
+                        ("Permissions-Policy", PERMISSIONS),
+                        ("X-Frame-Options", "SAMEORIGIN"),
+                    ),
+                )
+            elif path == "/facemesh-gpu":
+                self._static(
+                    "facemesh.html",
+                    "text/html; charset=utf-8",
+                    (
+                        ("Content-Security-Policy", studio_gpu_csp()),
                         ("Permissions-Policy", PERMISSIONS),
                         ("X-Frame-Options", "SAMEORIGIN"),
                     ),

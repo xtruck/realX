@@ -147,7 +147,7 @@
 
   #stage.mirror { transform: scaleX(-1); }
 
-  #cam, #face, #overlay {
+  #cam, #face, #gpuOut, #overlay {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -590,6 +590,7 @@
     <div id="stage">
       <video id="cam" muted playsinline aria-label="Votre caméra"></video>
       <canvas id="face" aria-label="Votre photo projetée sur votre visage"></canvas>
+      <img id="gpuOut" hidden alt="Rendu du GPU loué">
       <canvas id="overlay" aria-label="Maillage facial superposé à la caméra"></canvas>
     </div>
     <div id="badge" hidden>Virtual face : photo appliquée en direct</div>
@@ -618,6 +619,27 @@
   </div>
 
   <div class="control-grid">
+    <!-- Engine: local render, rented GPU, or both (Auto) -->
+    <div class="panel-card" id="enginePanel">
+      <h3>⚙️ Moteur : local + GPU loué</h3>
+      <p class="hint" id="engineHint">Le rendu local (votre PC) tourne toujours. Le GPU loué le remplace tant qu'il répond; en mode Auto, si le pod tombe, le local reprend seul.</p>
+      <div class="btn-row">
+        <button id="engLocal" type="button" aria-pressed="true">Local</button>
+        <button id="engGpu" type="button" aria-pressed="false">GPU</button>
+        <button id="engAuto" type="button" aria-pressed="false">Auto</button>
+      </div>
+      <div id="gpuFields" hidden>
+        <label>URL du pod <input id="gpuUrl" type="url" autocomplete="off" placeholder="https://xxxx.trycloudflare.com"></label>
+        <label>Jeton d'accès <input id="gpuToken" type="password" autocomplete="off"></label>
+        <label>Moteur neuronal
+          <select id="gpuEngine"><option value="personalive">PersonaLive</option><option value="loopback">Test (sans GPU)</option></select>
+        </label>
+        <div class="btn-row"><button id="gpuConnect" type="button" class="btn-primary">Connecter le GPU</button><button id="gpuDisconnect" type="button" disabled>Déconnecter</button></div>
+      </div>
+      <p id="gpuClosed" hidden>Cette page est fermée au réseau. <a id="gpuLink" href="/facemesh-gpu">Ouvrir le studio avec le GPU</a> (même photo à rechoisir, mêmes consentements).</p>
+      <p id="gpuStatus" role="status"></p>
+    </div>
+
     <!-- Camera & Photo Panel -->
     <div class="panel-card">
       <h3>📷 Photo et source caméra</h3>

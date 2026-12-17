@@ -26,6 +26,7 @@ import { edgeRate } from "./edgefeather.js";
 import { SeamSegmenter } from "./seammask.js";
 import { AnglePicker, SerialLoader, checkAngle, gateVerdict, photoYaw } from "./angles.js";
 import { VcamSink, explainVcam } from "./vcam.js";
+import { GpuEngine, gpuWanted, pickSource } from "./gpu.js";
 
 const GATE_FPS = 20;       // the roadmap's gate for tracking plus compositing at 640x480
 const MEASURE_MS = 10000;
@@ -64,6 +65,13 @@ const CHECK_EVERY_MS = 2000, LABEL_EVERY_MS = 250;
 const gallery = new Gallery(), liveTimer = new LiveTimer(), toast = new Toast();
 // Virtual camera for Zoom/Meet/Teams/OBS: off until the user starts it; it only ever receives pictures from the branch that drew a photo.
 const vcam = new VcamSink({ onStop: (why) => { syncVcamButton(); setStatus(`Virtual camera off: ${why}.`); } });
+// Engine: "local" (this PC draws the photo), "gpu" or "auto" (a rented GPU draws it while it answers; in "auto" the local render
+// takes over by itself when the pod stops answering). The pod address and token live in memory only, never in storage.
+const gpuOut = $("gpuOut");
+const GPU_PAGE = location.pathname === "/facemesh-gpu";   // only this page's CSP lets the studio reach a pod
+let engineMode = "local", gpuCreds = null, gpuItemId = "", gpuBusy = false;
+const gpu = new GpuEngine(gpuOut, { onChange: (state, detail) => { probe.gpu = state; syncEngineUi(detail); } });
+Object.assign(probe, { gpu: "off", source: "local" });
 Object.assign(probe, { avatars: 0, avatar: "", session: "idle", liveSeconds: 0, toast: "", fullscreen: false });
 let switching = false, cancelAsk = null, liveText = "";
 function applyLook() {
@@ -718,7 +726,7 @@ async function usePhoto(file) {
     if (!compositor) compositor = new MeshCompositor(faceCanvas, mesh);
     compositor.setPhoto(image, faces[0]);           // throws (and changes nothing) if the photo is too large for this graphics card
     const frontYaw = photoYaw(faces[0], (image.naturalWidth || image.width) / (image.naturalHeight || image.height));
-    const item = gallery.add({ name: file.name, sha, client, image, landmarks: faces[0], url, angles: [], yaw: Number.isFinite(frontYaw) ? frontYaw : 0 });   // Stage 3: its side photos, and its own head turn
+    const item = gallery.add({ name: file.name, sha, client, image, file, landmarks: faces[0], url, angles: [], yaw: Number.isFinite(frontYaw) ? frontYaw : 0 });   // Stage 3: its side photos, and its own head turn
     kept = true;
     makeActive(item);
     setStatus("Photo ready: it is drawn on your live face while the consent lasts and the label stays on screen.");
@@ -748,6 +756,7 @@ function settleFlow() {
 // Makes this gallery item the one drawn: its consent becomes the one checked, the label is checked before anything is drawn.
 // (The compositor already holds its texture: the caller set it.)
 function makeActive(item) {
+  if (gpuItemId && gpuItemId !== item.id) { stopGpu(); if (gpuCreds && gpuWanted(engineMode)) startGpu(); }   // the pod holds one photo: the new one is sent
   consent = item.client;
   applyLook();
   $("badge").hidden = false;
@@ -793,6 +802,7 @@ function renderGallery() {
 
 // An item leaves the gallery for good: its consent is ended and its thumbnail address released.
 function releaseItem(item) {
+  if (gpuItemId === item.id) stopGpu();            // the pod forgets a photo whose consent ended
   forgetAngles(item);                               // Stage 3: its side photos and their consents go with it
   item.client.revoke();
   if (item.url) URL.revokeObjectURL(item.url);
@@ -926,6 +936,7 @@ function stopGate() { for (const t of gate.timers) clearInterval(t); gate.timers
 
 // The photo stops for good (consent over): it is forgotten, and so is the record. A new photo needs a new consent.
 function endPhoto(reason) {
+  stopGpu();
   const item = gallery.active;
   const successor = item ? gallery.neighbourOf(item.id) : "";
   if (item) { gallery.drop(item.id, reason); releaseItem(item); }   // it leaves the gallery; the others stay, none is active
@@ -977,6 +988,7 @@ function removeItem(id) {
 // "Remove photo": the one on screen.
 function dropPhoto() {
   if (gallery.active) return removeItem(gallery.active.id);
+  stopGpu();
   if (compositor) compositor.clearPhoto();
   stopGate();
   probe.photo = "none"; probe.drawn = 0; probe.consent = "none"; probe.record = null;
@@ -988,6 +1000,7 @@ function dropPhoto() {
 
 // "Stop": the session is over. Every consent ends, every photo is forgotten, the screen goes back to the plain camera.
 function stopSession() {
+  stopGpu();
   vcam.stop().then(syncVcamButton);                // the session is over: nothing keeps leaving through the virtual camera
   if (cancelAsk) cancelAsk();
   for (const item of gallery.stop()) releaseItem(item);
@@ -1001,6 +1014,63 @@ function stopSession() {
   tickLive(performance.now(), false);
   showToast("Session stopped");
   setStatus("Session stopped: every consent is ended and every photo is forgotten.");
+}
+
+function hideGpuOut() { gpuOut.hidden = true; faceCanvas.style.visibility = "visible"; probe.source = "local"; }
+
+function stopGpu() {
+  gpuItemId = "";
+  hideGpuOut();
+  gpu.stop().then(() => syncEngineUi(""));
+}
+
+async function startGpu() {
+  const item = gallery.active;
+  if (!gpuCreds || !item || gpuBusy) return;
+  if (!item.file) { $("gpuStatus").textContent = "Le GPU a besoin de la photo d'origine: rechoisissez-la."; return; }
+  gpuBusy = true; syncEngineUi("");
+  try {
+    await item.client.check();
+    const v = item.client.valid();
+    if (!v.ok) throw new Error(`the photo's consent is over (${v.reason})`);
+    await gpu.start({ ...gpuCreds, file: item.file, sha: item.sha });
+    gpuItemId = item.id;
+    setStatus("GPU connecté. Il remplace le rendu local tant qu'il répond.");
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    setStatus(`GPU indisponible, le rendu local continue : ${msg}`);
+    $("gpuStatus").textContent = `GPU indisponible: ${msg}`;
+  } finally { gpuBusy = false; syncEngineUi(""); }
+}
+
+function setEngineMode(mode) {
+  engineMode = mode;
+  for (const [id, m] of [["engLocal", "local"], ["engGpu", "gpu"], ["engAuto", "auto"]]) $(id).setAttribute("aria-pressed", String(mode === m));
+  $("gpuFields").hidden = !(GPU_PAGE && gpuWanted(mode));
+  $("gpuClosed").hidden = GPU_PAGE || !gpuWanted(mode);
+  if (!gpuWanted(mode)) stopGpu();
+  probe.engineMode = mode;
+  syncEngineUi("");
+}
+
+function syncEngineUi(detail) {
+  $("gpuConnect").disabled = gpuBusy || gpu.state === "connecting" || gpu.state === "live";
+  $("gpuDisconnect").disabled = gpu.state === "off";
+  const label = { off: "GPU déconnecté.", connecting: `Connexion… ${detail || gpu.detail}`, live: "GPU connecté.", lost: `GPU perdu (${detail || gpu.detail}): le rendu local continue.` }[gpu.state];
+  if (gpuWanted(engineMode) && GPU_PAGE) $("gpuStatus").textContent = label;
+}
+
+function wireEngine() {
+  $("engLocal").addEventListener("click", () => setEngineMode("local"));
+  $("engGpu").addEventListener("click", () => setEngineMode("gpu"));
+  $("engAuto").addEventListener("click", () => setEngineMode("auto"));
+  $("gpuConnect").addEventListener("click", () => {
+    gpuCreds = { podUrl: $("gpuUrl").value, token: $("gpuToken").value, engine: $("gpuEngine").value };
+    if (!gallery.active) { $("gpuStatus").textContent = "Choisissez d'abord une photo (avec consentement)."; return; }
+    startGpu();
+  });
+  $("gpuDisconnect").addEventListener("click", () => { gpuCreds = null; stopGpu(); });
+  setEngineMode("local");
 }
 
 function draw(landmarks) {
@@ -1065,6 +1135,7 @@ function frame() {
       // consent and label are checked every frame (cheap: numbers); a failure draws nothing.
       // Only "stale" is not final here: a page stalled for seconds (loading a model for another photo) could not ask the
       // server, so nothing is drawn and the server is asked now. If it does not answer, the timed check ends the photo.
+      let viaGpu = false;                          // set only in the branch that passed both gates
       const verdict = consent.valid();
       if (!verdict.ok && verdict.stale) { compositor.clear(); probe.drawn = 0; recheckConsent(); }
       else if (!verdict.ok) endPhoto(verdict.reason);
@@ -1083,7 +1154,11 @@ function frame() {
         const hold = holdFactors(look.hold / 100, conf);
         probe.confidence = conf.confidence; probe.holdPhoto = hold.photo; probe.holdRing = hold.ring;
         probe.drawn = compositor.draw(shown ? shown.landmarks : null, video, shown ? shown.opacity * hold.photo : 0, hold.ring);
-        if (probe.drawn > 0) vcam.push(video, faceCanvas);   // the consent and label gates above decided this frame may leave the page
+        // The pod gets camera pictures only from here, where consent and label passed. Its picture replaces the local one only while fresh.
+        if (gpu.state === "live") gpu.tick(video, now);
+        viaGpu = pickSource(engineMode, gpu.fresh(now)) === "gpu";
+        if (viaGpu) vcam.pushSource(gpuOut);
+        else if (probe.drawn > 0) vcam.push(video, faceCanvas);   // the consent and label gates above decided this frame may leave the page
         probe.shapeUsed = compositor.shapeUsed || 0;
         probe.headDrawn = compositor.headActive;
         probe.hairDrawn = compositor.hairDrawn;
@@ -1093,6 +1168,7 @@ function frame() {
         probe.seamDrawn = compositor.seamDrawn;
         probe.softDrawn = compositor.featherDrawn;
       }
+      if (viaGpu === gpuOut.hidden) { gpuOut.hidden = !viaGpu; faceCanvas.style.visibility = viaGpu ? "hidden" : "visible"; probe.source = viaGpu ? "gpu" : "local"; }
     }
     tickLive(now, probe.drawn > 0);                // LIVE counts the time a photo is really drawn
   }
@@ -1455,6 +1531,7 @@ function wireControls() {
 
 async function main() {
   wireControls();
+  wireEngine();
   stage.classList.add("mirror");   // selfie view, like the tracker's default
   let stream = null;
   try {
