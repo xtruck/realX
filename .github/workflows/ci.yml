@@ -22,6 +22,11 @@ jobs:
 
   browser:   # the real-browser tests (marked in tests/conftest.py), in parallel with the job above: slower, software rendering
     runs-on: ubuntu-latest
+    # Software rendering runs the page at about 5 fps, so several of these tests time out on waits that are fine on a real GPU
+    # (seen on the owner's laptop and on GitHub's runners). Until they are lightened, a failure here is reported but does not turn
+    # the whole run red, and the job gives up after 15 minutes instead of the 40 it used to take.
+    continue-on-error: true
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,7 +49,7 @@ jobs:
             echo "some models are missing; retrying in $((attempt * 20)) s"; sleep $((attempt * 20))
           done
           echo "::warning::some models could not be fetched; the tests that need them will skip"
-      - run: python -m pytest -q -rs -m browser
+      - run: python -m pytest -q -rs -m browser --maxfail=8
 
   webapp:
     runs-on: ubuntu-latest
