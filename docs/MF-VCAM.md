@@ -1,6 +1,6 @@
 # Media Foundation virtual camera (for the Microsoft Store WhatsApp)
 
-Status (2026-12-17): **prepared, not built, not registered, not tested in WhatsApp.**
+Status (2026-12-17): **source written and compiled/linked with MSVC /W4 (DLL + register program). NOT registered, NOT run, NOT seen in WhatsApp.**
 
 ## Why
 
@@ -17,9 +17,10 @@ studio page -> /api/vcam/frame -> VirtualCamera.prepare (label bar + watermark) 
 * The label bar and the watermark are drawn in Python **before** the backend. The native side only copies pixels.
 * Python side: `src/realx/mfcam.py` (`MfCamBackend`, NV12 conversion, message format) - done and tested
   (`tests/test_mfcam.py`, including a real pipe round trip).
-* Native side: `native/vcam_mf/` - skeleton only. The media source is to be adapted from Microsoft's public
-  `VCamSample` (Windows-classic-samples, MIT licence): replace its test-pattern generator with the pipe reader in
-  `reader.h`; when no picture has arrived for 1 s, output a black frame with the visible text "realX - no picture".
+* Native side: `native/vcam_mf/` - written, compiled and linked, never run. `source.cpp` is the camera source
+  (structure of Microsoft's public `VCamSample`, with the pipe reader of `reader.h` instead of a test pattern; NV12
+  1280x720 @ 30 fps, other picture sizes are ignored; with no valid picture for 1 s it shows a plain dark-grey frame).
+  `register.cpp` switches the camera on for the current user while it runs (session lifetime).
 
 ## Rules the native side must keep
 
@@ -41,6 +42,6 @@ Visual Studio Build Tools 18 (MSVC 14.51), Windows SDK 10.0.26100.0 with `mfvirt
 
 ## Next steps
 
-1. Port `VCamSample` media source with `reader.h` (owner OK to compile).
-2. Register for the current user, check that "realX" appears in WhatsApp Store camera settings.
+1. Owner registers once, as administrator: `regsvr32 realx_vcam_mf.dll`, then runs `realx_vcam_register.exe`.
+2. Check that "realX" appears in WhatsApp Store camera settings.
 3. Measure latency and fps; update `docs/PROGRESS.md` with the real result.
