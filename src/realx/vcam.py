@@ -37,7 +37,7 @@ from realx.types import FrameContext
 
 log = rlog.get_logger("vcam")
 
-BACKENDS = ("pyvirtualcam", "softcam")
+BACKENDS = ("pyvirtualcam", "softcam", "mfcam")
 MARK_PAYLOAD = b"realx-vcam-1"
 DEFAULT_LABEL_NAME = "realX avatar"
 
@@ -164,6 +164,10 @@ class SoftcamBackend:
 def make_backend(config: VirtualCameraConfig) -> Backend:
     if config.backend == "softcam":
         return SoftcamBackend(config.softcam_dll)
+    if config.backend == "mfcam":
+        from realx.mfcam import MfCamBackend  # imported late: mfcam imports VcamError from this module
+
+        return MfCamBackend()
     return PyVirtualCamBackend()
 
 
