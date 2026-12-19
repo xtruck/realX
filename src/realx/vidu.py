@@ -181,7 +181,7 @@ def poll_task(
             safe_creations.append({
                 "id": str(item.get("id") or ""),
                 "url": item["url"],
-                "cover_url": item.get("cover_url") if isinstance(item.get("cover_url"), str) else "",
+                "cover_url": item["cover_url"] if isinstance(item.get("cover_url"), str) and item["cover_url"].startswith("https://") else "",
             })
     return {
         "provider": "vidu",

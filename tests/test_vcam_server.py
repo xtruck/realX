@@ -303,3 +303,20 @@ def test_binary_ws_vcam_streams_marked_raw_frame_and_rejects_closed(rig):
         assert (driver.frames[0] != 180).any(), "label and watermark must mark WS frames"
     finally:
         s_live.close()
+
+    # Unexpected exception inside vcam_raw_frame closes WS cleanly with 1011 (never HTTP 500)
+    s_err = open_ws()
+    orig_raw = srv.engine.vcam_raw_frame
+    try:
+        def boom(_blob):
+            raise RuntimeError("simulated frame failure")
+
+        srv.engine.vcam_raw_frame = boom
+        rgba = np.full((16, 32, 4), 180, np.uint8).tobytes()
+        pkt = RAW_FRAME_HEADER.pack(RAW_FRAME_MAGIC, 32, 16, 1, 0, 2) + rgba
+        send_masked_binary(s_err, pkt)
+        reply = s_err.recv(64)
+        assert reply[:2] == b"\x88\x02" and struct.unpack("!H", reply[2:4])[0] == 1011
+    finally:
+        srv.engine.vcam_raw_frame = orig_raw
+        s_err.close()

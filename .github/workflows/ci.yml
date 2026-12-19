@@ -17,6 +17,21 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - run: python -m pip install -e ".[dev]" fastapi httpx
+      - run: python -m pytest -q -rs -m "not browser"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build native/vcam_mf (MSVC x64 Release)
+        run: |
+          cmake -S native/vcam_mf -B native/vcam_mf/build -A x64
+          cmake --build native/vcam_mf/build --config Release
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q -rs -m "not browser"
 
@@ -65,4 +80,6 @@ jobs:
           cache-dependency-path: webapp/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: npm run build
+      - run: git diff --exit-code ../src/realx/web/
       - run: npm audit

@@ -611,11 +611,19 @@ def make_handler(engine: Engine, port_getter, token: str):
             self.end_headers()
             self.close_connection = True
             conn = ws.Connection(self.connection, max_payload=MAX_WS_VCAM_FRAME, allow_binary=True)
+            last_activity = time.monotonic()
+            idle_limit = 120.0
             try:
                 while not conn.closed and not engine.stopped:
-                    for opcode, data in conn.poll_messages(timeout=0.5):
-                        if opcode == ws.OP_BINARY:
-                            engine.vcam_raw_frame(data)
+                    msgs = conn.poll_messages(timeout=0.5)
+                    if msgs:
+                        last_activity = time.monotonic()
+                        for opcode, data in msgs:
+                            if opcode == ws.OP_BINARY:
+                                engine.vcam_raw_frame(data)
+                    elif time.monotonic() - last_activity > idle_limit:
+                        conn.send_close(1000)
+                        break
             except VcamNotRunning:
                 conn.send_close(4009)
             except ValueError:
@@ -624,6 +632,9 @@ def make_handler(engine: Engine, port_getter, token: str):
                 conn.send_close(exc.code)
             except OSError:
                 pass
+            except Exception:
+                log.exception("unexpected error in /ws/vcam")
+                conn.send_close(1011)
 
         def _adopt_token(self, path: str) -> None:
             rest = {k: v for k, v in parse_qs(urlparse(self.path).query).items() if k != "token"}

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { gpuWanted, pickSource } from "../src/facemesh/gpu.js";
+import { GpuEngine, gpuWanted, pickSource } from "../src/facemesh/gpu.js";
 
 const page = readFileSync(new URL("../src/facemesh/page.js", import.meta.url), "utf8");
 
@@ -37,4 +37,22 @@ test("camera pictures reach the pod only after the consent and label gates of th
 test("the pod address and token are never written to storage", () => {
   const gpuSrc = readFileSync(new URL("../src/facemesh/gpu.js", import.meta.url), "utf8");
   for (const text of [page, gpuSrc]) assert.ok(!/localStorage|sessionStorage|indexedDB/.test(text.replace(/\/\/.*$/gm, "")));
+});
+
+test("GpuEngine.tick ignores frames safely when scratch 2D context is null", () => {
+  const origDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => {
+      if (tag === "img") return { removeAttribute: () => {} };
+      return { width: 0, height: 0, getContext: () => null, toBlob: () => {} };
+    },
+  };
+  try {
+    const eng = new GpuEngine({ onState: () => {} });
+    eng._authed = true;
+    eng._ws = { readyState: 1, bufferedAmount: 0 };
+    assert.doesNotThrow(() => eng.tick({ readyState: 2, videoWidth: 640, videoHeight: 480 }, 10_000));
+  } finally {
+    globalThis.document = origDoc;
+  }
 });

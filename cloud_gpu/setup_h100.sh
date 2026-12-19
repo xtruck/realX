@@ -74,6 +74,16 @@ install_upscaler_weights() {
   if [[ ! -s "$dst" ]]; then
     echo "[4K] Downloading Real-ESRGAN Compact 4x neural upscaler (BSD-3-Clause, 4.8 MB)..."
     curl -fL --retry 3 "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth" -o "$dst.tmp"
+    local fsize
+    fsize="$(wc -c < "$dst.tmp" | tr -d ' ')"
+    if [[ "$fsize" -lt 1048576 ]]; then
+      rm -f "$dst.tmp"
+      echo "ERROR: downloaded realesr-general-x4v3.pth is unexpectedly small ($fsize bytes)" >&2
+      exit 1
+    fi
+    if [[ -n "${REALX_UPSCALER_SHA256:-}" ]]; then
+      echo "$REALX_UPSCALER_SHA256  $dst.tmp" | sha256sum -c -
+    fi
     mv "$dst.tmp" "$dst"
   else
     echo "[4K] Verified existing upscaler weights at $dst"
@@ -143,12 +153,14 @@ if [[ ! -f "$TOKEN_FILE" ]]; then
   "$PY_BIN" -c "import secrets; print(secrets.token_urlsafe(32))" > "$TOKEN_FILE"
   chmod 600 "$TOKEN_FILE"
 fi
-CLOUD_TOKEN="$(cat "$TOKEN_FILE")"
 
 cat > "$WORKSPACE/start_h100.sh" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-export REALX_CLOUD_TOKEN="\${REALX_CLOUD_TOKEN:-$CLOUD_TOKEN}"
+TOKEN_FILE="$TOKEN_FILE"
+if [[ -z "\${REALX_CLOUD_TOKEN:-}" && -f "\$TOKEN_FILE" ]]; then
+  export REALX_CLOUD_TOKEN="\$(cat "\$TOKEN_FILE")"
+fi
 export REALX_EDITALIVE_DIR="$ENGINES_DIR/EditaLive"
 export REALX_PERSONALIVE_DIR="$ENGINES_DIR/PersonaLive"
 export REALX_UPSCALER_WEIGHTS="$WEIGHTS_DIR/upscaler/realesr-general-x4v3.pth"
@@ -165,7 +177,7 @@ cd "$REPO_ROOT/cloud_gpu"
 echo "Starting realX Cloud H100 Server (engine=\$REALX_CLOUD_ENGINE, res=\$REALX_CLOUD_RES)..."
 exec python server.py --host 0.0.0.0 --port 8765 --engine "\$REALX_CLOUD_ENGINE" --resolution "\$REALX_CLOUD_RES"
 EOF
-chmod +x "$WORKSPACE/start_h100.sh"
+chmod 700 "$WORKSPACE/start_h100.sh"
 
 if [[ "$RUN_SELFTEST" -eq 1 && "$PRIMARY_ENGINE" != "loopback" ]]; then
   echo "[5/5] Running H100 4K pre-flight self-test (verifying GPU + Model + 3840x2160 Neural 4K)..."

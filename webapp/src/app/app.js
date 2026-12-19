@@ -213,7 +213,6 @@ async function ensureCamera() {
   localStream = await openCameraStream({ width: 1280, height: 720, frameRate: 30 });
   $("localCam").srcObject = localStream;
   await $("localCam").play().catch(() => {});
-  if (stabilizeEnabled) startStabilizer();
   return localStream;
 }
 
@@ -267,6 +266,7 @@ async function handleCheckout() {
 
 async function stopCall(reason = "Appel arrêté.") {
   sessionActive = false;
+  stopStabilizer();
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
   if (freezeMonitor) { freezeMonitor.stop(); freezeMonitor = null; }
   if (viduClient) { viduClient.disconnect(); viduClient = null; }
@@ -318,6 +318,7 @@ async function launchCall() {
     activeSessionId = res.data.session_id;
     sessionActive = true;
     sessionStartMs = Date.now();
+    if (stabilizeEnabled) startStabilizer();
     $("livePill").hidden = false;
     $("disclosureBadge").hidden = false;
     $("stopCallBtn").hidden = false;

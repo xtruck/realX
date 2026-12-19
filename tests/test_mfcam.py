@@ -112,4 +112,8 @@ def test_diagnose_vcam_returns_safe_structure():
     assert isinstance(doc["pyvirtualcam_installed"], bool)
     assert isinstance(doc["mfcam_helper_found"], bool)
     assert doc["mfcam_probe"] is None or isinstance(doc["mfcam_probe"], dict)
+    if sys.platform == "win32" and doc["mfcam_helper_found"] and doc["mfcam_probe"] is not None:
+        probe = doc["mfcam_probe"]
+        for key in ("ok", "clsid_registered", "dll_exists", "mf_ok"):
+            assert isinstance(probe[key], bool), f"expected bool for mfcam_probe[{key}]"
 

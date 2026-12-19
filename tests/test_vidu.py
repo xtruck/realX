@@ -141,3 +141,20 @@ def test_vidu_server_routes_require_token_and_signed_consent_before_calling_vidu
 
     st, poll = _req(srv, "POST", "/api/vidu/poll", {"api_key": "vda_test_key_123456", "task_id": "vidu_srv_42"})
     assert st == 200 and poll["state"] == "processing"
+
+
+def test_poll_task_strips_non_https_cover_url():
+    def fake_http(_method, _url, _headers, _payload):
+        return {
+            "state": "success",
+            "creations": [
+                {"id": "1", "url": "https://cdn.vidu.com/1.mp4", "cover_url": "javascript:alert(1)"},
+                {"id": "2", "url": "https://cdn.vidu.com/2.mp4", "cover_url": "http://evil.example/c.jpg"},
+                {"id": "3", "url": "https://cdn.vidu.com/3.mp4", "cover_url": "https://cdn.vidu.com/c.jpg"},
+            ],
+        }
+
+    polled = vidu.poll_task(api_key="vda_test_key_123456", task_id="vidu_task_98765", http_fn=fake_http)
+    assert polled["creations"][0]["cover_url"] == ""
+    assert polled["creations"][1]["cover_url"] == ""
+    assert polled["creations"][2]["cover_url"] == "https://cdn.vidu.com/c.jpg"

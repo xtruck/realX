@@ -25,6 +25,9 @@ let consent = new ConsentClient();
 let healthTimer = null;
 let guardTimer = null;
 let httpLoopActive = false;
+let httpPrevUrl = "";
+let thumbBlobUrl = "";
+let stoppingStream = false;
 let wsLoopActive = false;
 let lastHealth = null;
 let streamActive = false;
@@ -211,6 +214,7 @@ function checkLabelGuard() {
 function startTimers() {
   stopTimers();
   guardTimer = setInterval(checkLabelGuard, 250);
+  let healthFails = 0;
   healthTimer = setInterval(async () => {
     if (!streamActive) return;
     try {
@@ -222,10 +226,17 @@ function startTimers() {
       }
       const t0 = performance.now();
       const resp = await podFetch("/api/health");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      healthFails = 0;
       probe.rttMs = Math.round(performance.now() - t0);
       $("hudRtt").textContent = `${probe.rttMs} ms`;
       renderHealth(await resp.json());
-    } catch { /* transient network hiccup; next tick retries */ }
+    } catch {
+      healthFails += 1;
+      if (healthFails >= 3 && streamActive) {
+        setStatus("Pod H100 injoignable (3 échecs /api/health) — vérifiez la connexion.", "err");
+      }
+    }
   }, 2000);
 }
 
@@ -253,9 +264,19 @@ async function startWssBinaryStream() {
     let authed = false;
     let inFlight = 0;
     let lastSendAt = 0;
+    let rafScheduled = false;
     const MAX_IN_FLIGHT = 2;
     const scratch = document.createElement("canvas");
     const sctx = scratch.getContext("2d");
+
+    const scheduleNextFrame = () => {
+      if (rafScheduled || !wsLoopActive || !streamActive) return;
+      rafScheduled = true;
+      requestAnimationFrame(() => {
+        rafScheduled = false;
+        sendNextFrame();
+      });
+    };
 
     const sendNextFrame = () => {
       if (!wsLoopActive || !streamActive || !authed || sock.readyState !== WebSocket.OPEN) return;
@@ -318,7 +339,7 @@ async function startWssBinaryStream() {
         fallbackImg.src = url;
         if (prevUrl) URL.revokeObjectURL(prevUrl);
         prevUrl = url;
-        if (wsLoopActive && streamActive) requestAnimationFrame(sendNextFrame);
+        if (wsLoopActive && streamActive) scheduleNextFrame();
       }
     };
     sock.onerror = () => {
@@ -328,7 +349,9 @@ async function startWssBinaryStream() {
       wsLoopActive = false;
       if (prevUrl) URL.revokeObjectURL(prevUrl);
       if (!authed) reject(new Error(ev.reason || `WebSocket closed (${ev.code})`));
-      else if (streamActive) setStatus(`H100 WebSocket stream closed (${ev.code}). Click Start to reconnect.`, "err");
+      else if (streamActive) {
+        void stopStream(`H100 WebSocket stream closed (${ev.code}). Click Start to reconnect.`, "err");
+      }
     };
   });
 }
@@ -402,7 +425,6 @@ async function startHttpFrameBridge() {
   fallbackImg.hidden = false;
   const scratch = document.createElement("canvas");
   const sctx = scratch.getContext("2d");
-  let prevUrl = "";
   const pump = async () => {
     if (!httpLoopActive || !streamActive) return;
     if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
@@ -416,8 +438,8 @@ async function startHttpFrameBridge() {
           const outBlob = await resp.blob();
           const url = URL.createObjectURL(outBlob);
           fallbackImg.src = url;
-          if (prevUrl) URL.revokeObjectURL(prevUrl);
-          prevUrl = url;
+          if (httpPrevUrl) URL.revokeObjectURL(httpPrevUrl);
+          httpPrevUrl = url;
         } catch (err) {
           setStatus(`Frame bridge error: ${err && err.message ? err.message : err}`, "err");
         }
@@ -498,35 +520,45 @@ async function startStream() {
 }
 
 async function stopStream(reason = "Session arrêtée : connexion fermée, VRAM GPU effacée, consentement local révoqué.", kind = "") {
-  streamActive = false;
-  endVcamPump();                                   // the session is over: nothing keeps leaving through the virtual camera
-  await vcam.stop().catch(() => {});
-  syncVcamButton();
-  httpLoopActive = false;
-  wsLoopActive = false;
-  stopTimers();
-  stopStabilizeLoop();
-  if (detachVideoFreeze) { detachVideoFreeze(); detachVideoFreeze = null; }
-  if (freezeMonitor) { freezeMonitor.stop(); freezeMonitor = null; }
-  probe.frozen = false;
-  if ($("hotSwapBtn")) $("hotSwapBtn").disabled = true;
-  if (ws) {
-    try { ws.close(1000, "User stopped"); } catch { /* already closed */ }
-    ws = null;
+  if (stoppingStream) return;
+  stoppingStream = true;
+  try {
+    streamActive = false;
+    endVcamPump();                                   // the session is over: nothing keeps leaving through the virtual camera
+    await vcam.stop().catch(() => {});
+    syncVcamButton();
+    httpLoopActive = false;
+    if (httpPrevUrl) {
+      try { URL.revokeObjectURL(httpPrevUrl); } catch { /* ignore */ }
+      httpPrevUrl = "";
+    }
+    wsLoopActive = false;
+    stopTimers();
+    stopStabilizeLoop();
+    if (detachVideoFreeze) { detachVideoFreeze(); detachVideoFreeze = null; }
+    if (freezeMonitor) { freezeMonitor.stop(); freezeMonitor = null; }
+    probe.frozen = false;
+    if ($("hotSwapBtn")) $("hotSwapBtn").disabled = true;
+    if (ws) {
+      try { ws.close(1000, "User stopped"); } catch { /* already closed */ }
+      ws = null;
+    }
+    if (pc) {
+      try { pc.close(); } catch { /* already closed */ }
+      pc = null;
+    }
+    remoteVideo.srcObject = null;
+    remoteVideo.hidden = false;
+    fallbackImg.hidden = true;
+    badge.hidden = true;
+    $("livePill").hidden = true;
+    $("stopBtn").disabled = true;
+    probe.connected = false;
+    probe.state = "idle";
+    probe.mode = "none";
+  } finally {
+    stoppingStream = false;
   }
-  if (pc) {
-    try { pc.close(); } catch { /* already closed */ }
-    pc = null;
-  }
-  remoteVideo.srcObject = null;
-  remoteVideo.hidden = false;
-  fallbackImg.hidden = true;
-  badge.hidden = true;
-  $("livePill").hidden = true;
-  $("stopBtn").disabled = true;
-  probe.connected = false;
-  probe.state = "idle";
-  probe.mode = "none";
 
   if (activePodUrl && activeToken) {
     try {
@@ -650,21 +682,20 @@ async function terminateRunpodPod() {
 }
 
 const SAVED_POD_URL_KEY = "realx.cloud.podUrl";
-const SAVED_POD_TOKEN_KEY = "realx.cloud.podToken";
+const LEGACY_POD_TOKEN_KEY = "realx.cloud.podToken";
 
 function loadSavedCloudCreds() {
   try {
     const savedUrl = localStorage.getItem(SAVED_POD_URL_KEY) || "";
-    const savedTok = localStorage.getItem(SAVED_POD_TOKEN_KEY) || "";
     if (savedUrl && !$("podUrl").value) $("podUrl").value = savedUrl;
-    if (savedTok && !$("podToken").value) $("podToken").value = savedTok;
+    localStorage.removeItem(LEGACY_POD_TOKEN_KEY);
   } catch { /* private mode */ }
 }
 
 function saveCloudCreds() {
   try {
     localStorage.setItem(SAVED_POD_URL_KEY, ($("podUrl").value || "").trim());
-    localStorage.setItem(SAVED_POD_TOKEN_KEY, ($("podToken").value || "").trim());
+    localStorage.removeItem(LEGACY_POD_TOKEN_KEY);
   } catch { /* private mode */ }
 }
 
@@ -759,7 +790,11 @@ function wireUi() {
     selectedSha = await sha256Hex(f);
     $("photoName").textContent = `${f.name} (${Math.round(f.size / 1024)} KB • SHA-256 ${selectedSha.slice(0, 10)}...)`;
     const thumb = $("photoPreview");
-    thumb.src = URL.createObjectURL(f);
+    if (thumbBlobUrl) {
+      try { URL.revokeObjectURL(thumbBlobUrl); } catch { /* ignore */ }
+    }
+    thumbBlobUrl = URL.createObjectURL(f);
+    thumb.src = thumbBlobUrl;
     thumb.hidden = false;
     refreshReadiness();
     setStatus("Photo de référence prête. Cochez les deux cases de consentement puis cliquez sur Lancer le flux GPU en direct.");

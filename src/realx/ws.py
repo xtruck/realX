@@ -102,7 +102,7 @@ class Connection:
         self.sock = sock
         self.max_payload = max_payload
         self.allow_binary = allow_binary
-        self._inbuf = b""
+        self._inbuf = bytearray()
         self.closed = False
         self.frames = 0  # every frame the client sent, of any kind, for rate limiting
 
@@ -160,7 +160,7 @@ class Connection:
                 raise WebSocketError("too much unread data", code=1009)
             while (frame := parse_client_frame(self._inbuf, self.max_payload)) is not None:
                 opcode, data, used = frame
-                self._inbuf = self._inbuf[used:]
+                del self._inbuf[:used]
                 self.frames += 1
                 if opcode not in allowed:
                     raise WebSocketError("unsupported frame type", code=1003)

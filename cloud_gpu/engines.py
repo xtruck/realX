@@ -19,6 +19,7 @@ import hashlib
 import logging
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
@@ -39,6 +40,7 @@ RESOLUTIONS: dict[str, tuple[int, int]] = {
     "4k": (3840, 2160),
 }
 MAX_REFERENCE_BYTES = 16 * 1024 * 1024  # 16 MB
+MAX_IMAGE_SIDE = 4096
 VALID_ENGINES = ("editalive", "personalive", "loopback")
 VALID_UPSCALERS = ("auto", "realesrgan", "lanczos", "none")
 _UPSCALER_ALIASES = {"flashvsr": "realesrgan", "neural": "realesrgan"}
@@ -56,6 +58,56 @@ def _pushd(target: Path):
             yield
         finally:
             os.chdir(prev)
+
+
+def check_image_header_dims(raw: bytes, max_side: int = MAX_IMAGE_SIDE) -> tuple[int, int] | None:
+    """Inspect PNG, JPEG, or WebP header dimensions before decoding to block decompression bombs."""
+    dims: tuple[int, int] | None = None
+    if len(raw) >= 24 and raw.startswith(b"\x89PNG\r\n\x1a\n") and raw[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", raw[16:24])
+        dims = (w, h)
+    elif len(raw) >= 4 and raw[:2] == b"\xff\xd8":
+        i = 2
+        n = len(raw)
+        while i + 4 <= n:
+            if raw[i] != 0xFF:
+                break
+            while i < n and raw[i] == 0xFF:
+                i += 1
+            if i >= n:
+                break
+            marker = raw[i]
+            i += 1
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                continue
+            if i + 2 > n:
+                break
+            seg_len = struct.unpack(">H", raw[i : i + 2])[0]
+            if seg_len < 2 or i + seg_len > n:
+                break
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3) and seg_len >= 7:
+                h, w = struct.unpack(">HH", raw[i + 3 : i + 7])
+                dims = (w, h)
+                break
+            i += seg_len
+    elif len(raw) >= 30 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        chunk = raw[12:16]
+        if chunk == b"VP8X" and len(raw) >= 30:
+            w = 1 + int.from_bytes(raw[24:27], "little")
+            h = 1 + int.from_bytes(raw[27:30], "little")
+            dims = (w, h)
+        elif chunk == b"VP8 " and len(raw) >= 30 and raw[23:26] == b"\x9d\x01\x2a":
+            w, h = struct.unpack("<HH", raw[26:30])
+            dims = (w & 0x3FFF, h & 0x3FFF)
+        elif chunk == b"VP8L" and len(raw) >= 25 and raw[20] == 0x2F:
+            bits = struct.unpack("<I", raw[21:25])[0]
+            dims = ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
+
+    if dims is not None:
+        w, h = dims
+        if w <= 0 or h <= 0 or w > max_side or h > max_side or (w * h) > (max_side * max_side):
+            raise ValueError(f"image dimensions exceed {max_side}x{max_side} limit")
+    return dims
 
 
 def _center_crop_resize(img: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
@@ -767,6 +819,7 @@ class CloudPipeline:
             raise ValueError("a consent SHA-256 for this exact photo is required (consent_sha256); nothing was loaded")
         if digest != claimed:
             raise ValueError("reference image SHA-256 does not match the signed consent hash")
+        check_image_header_dims(raw)
         arr = np.frombuffer(raw, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None or img.size == 0:

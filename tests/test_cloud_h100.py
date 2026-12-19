@@ -336,3 +336,29 @@ def test_ws_stream_live_control_config_and_hotswap_reference_with_consent():
             ws.send_bytes(frm_enc.tobytes())
             out_bytes = ws.receive_bytes()
             assert len(out_bytes) > 100
+
+
+def test_check_image_header_dims_blocks_decompression_bombs():
+    import struct
+    from engines import check_image_header_dims
+
+    # Forged PNG IHDR claiming 16000x16000 pixels
+    forged_png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 16000, 16000) + b"\x08\x02\x00\x00\x00"
+    with pytest.raises(ValueError, match="limit"):
+        check_image_header_dims(forged_png)
+
+    # Forged JPEG SOF0 claiming 9000x9000 pixels
+    forged_jpeg = b"\xff\xd8\xff\xc0" + struct.pack(">HBHH", 11, 8, 9000, 9000) + b"\x03\x01\x11\x00"
+    with pytest.raises(ValueError, match="limit"):
+        check_image_header_dims(forged_jpeg)
+
+    valid_png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 1280, 720) + b"\x08\x02\x00\x00\x00"
+    assert check_image_header_dims(valid_png) == (1280, 720)
+
+
+def test_setup_h100_does_not_embed_plaintext_cloud_token_in_launcher():
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[1] / "cloud_gpu" / "setup_h100.sh").read_text(encoding="utf-8")
+    assert "${REALX_CLOUD_TOKEN:-$CLOUD_TOKEN}" not in script
+    assert "chmod 700 \"$WORKSPACE/start_h100.sh\"" in script

@@ -194,6 +194,7 @@ class VirtualCamera:
         self._factory = backend_factory
         self._clock = clock
         self._backend: Backend | None = None
+        self._backend_lock = threading.Lock()
         self._cond = threading.Condition()
         self._latest: np.ndarray | None = None
         self._stop = threading.Event()
@@ -232,9 +233,14 @@ class VirtualCamera:
             self._cond.notify_all()
         if self._thread:
             self._thread.join(timeout=3)
-        backend, self._backend = self._backend, None
-        if backend is not None:
-            backend.close()
+        if self._thread and self._thread.is_alive():
+            log.warning("virtual camera sender thread did not stop in time; skipping unsafe backend close")
+            self._backend = None
+        else:
+            with self._backend_lock:
+                backend, self._backend = self._backend, None
+                if backend is not None:
+                    backend.close()
         if self._state != "error":
             self._state = "off"
 
@@ -284,8 +290,11 @@ class VirtualCamera:
                 continue
             try:
                 out = self.prepare(frame)
-                assert self._backend is not None
-                self._backend.send(out)
+                with self._backend_lock:
+                    backend = self._backend
+                    if backend is None:
+                        continue
+                    backend.send(out)
                 self._counts["sent"] += 1
             except Exception as exc:  # a bare frame is never sent: a failed prepare drops the frame
                 self._counts["failed"] += 1

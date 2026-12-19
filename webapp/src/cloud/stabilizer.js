@@ -157,7 +157,11 @@ function compileShader(gl, type, src) {
 function linkProgram(gl, vsSrc, fsSrc) {
   const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
   const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-  if (!vs || !fs) return null;
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
   const p = gl.createProgram();
   gl.attachShader(p, vs);
   gl.attachShader(p, fs);
@@ -203,6 +207,29 @@ export function createCloudStabilizer(canvas, options = {}) {
       let hasPrev = false;
       let texW = 0;
       let texH = 0;
+      let contextLost = false;
+
+      const onContextLost = (ev) => {
+        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+        contextLost = true;
+        hasPrev = false;
+      };
+      if (typeof canvas.addEventListener === "function") {
+        canvas.addEventListener("webglcontextlost", onContextLost);
+      }
+
+      const locs = {
+        progPos: gl.getAttribLocation(prog, "a_pos"),
+        blitPos: gl.getAttribLocation(blitProg, "a_pos"),
+        u_cur: gl.getUniformLocation(prog, "u_cur"),
+        u_prev: gl.getUniformLocation(prog, "u_prev"),
+        u_hasPrev: gl.getUniformLocation(prog, "u_hasPrev"),
+        u_diffLow: gl.getUniformLocation(prog, "u_diffLow"),
+        u_diffHigh: gl.getUniformLocation(prog, "u_diffHigh"),
+        u_staticBlend: gl.getUniformLocation(prog, "u_staticBlend"),
+        u_motionBlend: gl.getUniformLocation(prog, "u_motionBlend"),
+        u_tex: gl.getUniformLocation(blitProg, "u_tex"),
+      };
 
       const allocPing = (w, h) => {
         for (const t of ping) {
@@ -214,9 +241,8 @@ export function createCloudStabilizer(canvas, options = {}) {
         hasPrev = false;
       };
 
-      const bindQuad = (p) => {
+      const bindQuad = (p, loc) => {
         gl.useProgram(p);
-        const loc = gl.getAttribLocation(p, "a_pos");
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
@@ -224,7 +250,9 @@ export function createCloudStabilizer(canvas, options = {}) {
 
       return {
         mode: "webgl2",
+        isContextLost: () => contextLost,
         draw(source) {
+          if (contextLost) return false;
           const w = source && (source.videoWidth || source.naturalWidth || source.width || 0);
           const h = source && (source.videoHeight || source.naturalHeight || source.height || 0);
           if (!w || !h) return false;
@@ -243,24 +271,24 @@ export function createCloudStabilizer(canvas, options = {}) {
           gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ping[dstIdx], 0);
           gl.viewport(0, 0, w, h);
 
-          bindQuad(prog);
+          bindQuad(prog, locs.progPos);
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, ping[pingIdx]);
-          gl.uniform1i(gl.getUniformLocation(prog, "u_cur"), 0);
-          gl.uniform1i(gl.getUniformLocation(prog, "u_prev"), 1);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_hasPrev"), hasPrev ? 1.0 : 0.0);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_diffLow"), diffLow);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_diffHigh"), diffHigh);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_staticBlend"), staticBlend);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_motionBlend"), motionBlend);
+          gl.uniform1i(locs.u_cur, 0);
+          gl.uniform1i(locs.u_prev, 1);
+          gl.uniform1f(locs.u_hasPrev, hasPrev ? 1.0 : 0.0);
+          gl.uniform1f(locs.u_diffLow, diffLow);
+          gl.uniform1f(locs.u_diffHigh, diffHigh);
+          gl.uniform1f(locs.u_staticBlend, staticBlend);
+          gl.uniform1f(locs.u_motionBlend, motionBlend);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.viewport(0, 0, w, h);
-          bindQuad(blitProg);
+          bindQuad(blitProg, locs.blitPos);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, ping[dstIdx]);
-          gl.uniform1i(gl.getUniformLocation(blitProg, "u_tex"), 0);
+          gl.uniform1i(locs.u_tex, 0);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
           pingIdx = dstIdx;
@@ -272,6 +300,9 @@ export function createCloudStabilizer(canvas, options = {}) {
         },
         dispose() {
           hasPrev = false;
+          if (typeof canvas.removeEventListener === "function") {
+            canvas.removeEventListener("webglcontextlost", onContextLost);
+          }
           gl.deleteBuffer(buf);
           gl.deleteTexture(srcTex);
           gl.deleteTexture(ping[0]);

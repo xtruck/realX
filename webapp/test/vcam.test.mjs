@@ -290,4 +290,69 @@ test("explainVcam provides mfcam-specific instructions and binary wsFactory send
 
   const raw = packRawRgbaFrame(4, 2, 9, new Uint8Array(4 * 2 * 4));
   assert.equal(raw.byteLength, 12 + 32);
+
+  // Buffer reuse avoids per-frame allocations
+  const reused = packRawRgbaFrame(4, 2, 10, new Uint8Array(4 * 2 * 4), raw);
+  assert.equal(reused, raw);
+
+  // VcamSink requests { willReadFrequently: true }
+  const ctxOpts = [];
+  const sink2 = new VcamSink({
+    fetchFn: async () => ({ status: 200, ok: true, json: async () => ({ state: "running" }) }),
+    wsFactory: () => fakeWs,
+    makeCanvas: () => ({
+      width: 0, height: 0,
+      getContext: (_t, opts) => {
+        ctxOpts.push(opts);
+        return { drawImage: () => {}, getImageData: (_x, _y, w, h) => ({ data: new Uint8Array(w * h * 4) }) };
+      },
+    }),
+    now: () => 1000,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  await sink2.start({ backend: "mfcam" });
+  sink2.push(video, overlay);
+  assert.equal(ctxOpts[0]?.willReadFrequently, true);
+});
+
+test("VcamSink auto-reconnects /ws/vcam up to 3 times on micro-cuts, resets on open, and halts on stop", async () => {
+  const socks = [];
+  const timers = [];
+  const sink = new VcamSink({
+    fetchFn: async () => ({ status: 200, ok: true, json: async () => ({ state: "running" }) }),
+    wsFactory: () => {
+      const s = { readyState: 1, bufferedAmount: 0, send: () => {}, close: () => { s.readyState = 3; } };
+      socks.push(s);
+      return s;
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    setTimeoutFn: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeoutFn: () => {},
+  });
+
+  await sink.start({ backend: "mfcam" });
+  assert.equal(socks.length, 1);
+
+  // Drop 1 -> schedules retry 1
+  socks[0].onclose();
+  assert.equal(timers.length, 1);
+  timers.shift()();
+  assert.equal(socks.length, 2);
+
+  // Open resets retry counter, so 3 more consecutive drops each retry
+  socks[1].onopen();
+  for (let i = 0; i < 3; i++) {
+    socks.at(-1).onclose();
+    assert.equal(timers.length, 1, `retry ${i + 1} should be scheduled`);
+    timers.shift()();
+  }
+  assert.equal(socks.length, 5);
+
+  // 4th consecutive drop without open does NOT schedule another retry (bounded at 3)
+  socks.at(-1).onclose();
+  assert.equal(timers.length, 0);
+
+  await sink.stop();
 });

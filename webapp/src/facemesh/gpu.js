@@ -135,7 +135,9 @@ export class GpuEngine {
     const c = this._scratch;
     c.width = Math.min(MAX_WIDTH, video.videoWidth);
     c.height = Math.round(c.width * (video.videoHeight / video.videoWidth));
-    c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, c.width, c.height);
     this._inFlight += 1; this._lastSend = now;
     c.toBlob((blob) => {
       if (blob && this._ws === sock && sock.readyState === WebSocket.OPEN) sock.send(blob);

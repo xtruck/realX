@@ -39,9 +39,10 @@ function defaultWsFactory() {
   return null;
 }
 
-export function packRawRgbaFrame(width, height, seq, rgbaBytes) {
-  const packet = new Uint8Array(12 + rgbaBytes.byteLength);
-  const view = new DataView(packet.buffer);
+export function packRawRgbaFrame(width, height, seq, rgbaBytes, reuseBuf = null) {
+  const needed = 12 + rgbaBytes.byteLength;
+  const packet = (reuseBuf && reuseBuf.byteLength === needed) ? reuseBuf : new Uint8Array(needed);
+  const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
   packet[0] = 0x52; packet[1] = 0x58; packet[2] = 0x52; packet[3] = 0x46; // "RXRF"
   view.setUint16(4, width, true);
   view.setUint16(6, height, true);
@@ -71,12 +72,14 @@ export class VcamSink {
     now = () => performance.now(),
     setIntervalFn = (fn, ms) => setInterval(fn, ms),
     clearIntervalFn = (id) => clearInterval(id),
+    setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
+    clearTimeoutFn = (id) => clearTimeout(id),
     fps = VCAM_FPS,
     maxFails = 5,
     onStop = () => {},
     onStatus = null,
   } = {}) {
-    Object.assign(this, { fetchFn, wsFactory, makeCanvas, now, setIntervalFn, clearIntervalFn, maxFails, onStop, onStatus });
+    Object.assign(this, { fetchFn, wsFactory, makeCanvas, now, setIntervalFn, clearIntervalFn, setTimeoutFn, clearTimeoutFn, maxFails, onStop, onStatus });
     this.interval = 1000 / fps;
     this.fps = fps;
     this.active = false;
@@ -94,6 +97,8 @@ export class VcamSink {
     this.timer = null;
     this.statusTimer = null;
     this._ws = null;
+    this._wsReconnects = 0;
+    this._wsReconnectTimer = null;
   }
 
   async _post(path, body) {
@@ -105,6 +110,15 @@ export class VcamSink {
     return { status: response.status, data };
   }
 
+  _scheduleWsReconnect() {
+    if (!this.active || !this.wsFactory || this._wsReconnectTimer !== null || this._wsReconnects >= 3) return;
+    this._wsReconnects += 1;
+    this._wsReconnectTimer = this.setTimeoutFn(() => {
+      this._wsReconnectTimer = null;
+      if (this.active && !this._ws) this._openWs();
+    }, 1500);
+  }
+
   _openWs() {
     if (!this.wsFactory) return;
     try {
@@ -112,11 +126,18 @@ export class VcamSink {
       const host = typeof location !== "undefined" && location.host ? location.host : "127.0.0.1:8765";
       const sock = this.wsFactory(`${proto}//${host}/ws/vcam`);
       sock.binaryType = "arraybuffer";
-      sock.onclose = () => { if (this._ws === sock) this._ws = null; };
+      sock.onopen = () => { if (this._ws === sock) this._wsReconnects = 0; };
+      sock.onclose = () => {
+        if (this._ws === sock) {
+          this._ws = null;
+          this._scheduleWsReconnect();
+        }
+      };
       sock.onerror = () => { if (this._ws === sock) this._ws = null; };
       this._ws = sock;
     } catch {
       this._ws = null;
+      this._scheduleWsReconnect();
     }
   }
 
@@ -146,6 +167,7 @@ export class VcamSink {
       return { ok: false, error: data.error || (status === 200 ? data.state : `http ${status}`) || "unavailable" };
     }
     this.active = true; this.fails = 0; this.blanked = false; this.lastPush = this.now();
+    this._wsReconnects = 0;
     this._openWs();
     this.timer = this.setIntervalFn(() => this._watchdog(), WATCHDOG_MS);
     if (this.onStatus) {
@@ -165,6 +187,7 @@ export class VcamSink {
     this.active = false;
     if (this.timer !== null) { this.clearIntervalFn(this.timer); this.timer = null; }
     if (this.statusTimer !== null) { this.clearIntervalFn(this.statusTimer); this.statusTimer = null; }
+    if (this._wsReconnectTimer !== null) { this.clearTimeoutFn(this._wsReconnectTimer); this._wsReconnectTimer = null; }
     if (this._ws) { try { this._ws.close(); } catch { /* ignore */ } this._ws = null; }
   }
 
@@ -187,7 +210,7 @@ export class VcamSink {
       w = this.targetWidth;
       h = this.targetHeight;
       canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const crop = computeCoverRect(vw, vh, w, h);
       for (const layer of layers) {
         if (crop) ctx.drawImage(layer, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
@@ -198,7 +221,7 @@ export class VcamSink {
       w = Math.max(16, Math.round(vw * scale));
       h = Math.max(16, Math.round(vh * scale));
       canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       for (const layer of layers) ctx.drawImage(layer, 0, 0, w, h);   // not mirrored: other people see a normal camera
     }
     this.blanked = false;
@@ -209,11 +232,12 @@ export class VcamSink {
     const ws = this._ws;
     if (ws && ws.readyState === 1) {
       if ((ws.bufferedAmount || 0) > MAX_WS_BUFFERED) return false;
-      const ctx = canvas.getContext && canvas.getContext("2d");
+      const ctx = canvas.getContext && canvas.getContext("2d", { willReadFrequently: true });
       if (ctx && typeof ctx.getImageData === "function") {
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
         this.seq = (this.seq + 1) >>> 0;
-        const packet = packRawRgbaFrame(canvas.width, canvas.height, this.seq, img.data);
+        const packet = packRawRgbaFrame(canvas.width, canvas.height, this.seq, img.data, this._wsPacket);
+        this._wsPacket = packet;
         ws.send(packet);
         this.sentAt = t;
         this.fails = 0;

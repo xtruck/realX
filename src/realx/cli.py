@@ -213,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-browser", action="store_true")
     s.add_argument("--offline", action="store_true", help="never download models (same as REALX_OFFLINE=1)")
 
+    d = sub.add_parser("doctor", help="run a local environment, models, and virtual camera diagnostic")
+    d.add_argument("--json", action="store_true", help="print the diagnostic report as JSON")
+
     args = parser.parse_args(argv)
     try:
         rlog.configure(level=args.log_level, json_lines=args.log_json)
@@ -255,7 +258,42 @@ def main(argv: list[str] | None = None) -> int:
         if args.offline:
             os.environ["REALX_OFFLINE"] = "1"
         return _serve(args.port, not args.no_browser)
+    if args.command == "doctor":
+        return _doctor(args.json)
     return _selftest()
+
+
+def _doctor(as_json: bool) -> int:
+    from realx import mfcam
+    from realx.models import MANIFEST, models_dir
+
+    mdir = models_dir()
+    models_status = {
+        name: {
+            "ready": (mdir / spec.filename).is_file(),
+            "commercial_ok": spec.commercial_ok,
+            "license": spec.license,
+        }
+        for name, spec in MANIFEST.items()
+    }
+    doc = {
+        "version": __version__,
+        "platform": sys.platform,
+        "python": sys.version.split()[0],
+        "providers": list(pick_providers()),
+        "models_dir": str(mdir),
+        "models": models_status,
+        "vcam": mfcam.diagnose_vcam(),
+    }
+    if as_json:
+        print(json.dumps(doc, indent=2))
+    else:
+        print(f"realX {doc['version']} ({doc['platform']}, Python {doc['python']})")
+        print(f"  providers : {', '.join(doc['providers']) or 'none'}")
+        print(f"  models    : {sum(1 for m in models_status.values() if m['ready'])}/{len(models_status)} ready ({mdir})")
+        probe = doc["vcam"].get("mfcam_probe") or {}
+        print(f"  vcam mf   : helper={doc['vcam'].get('mfcam_helper_found')} ready={bool(probe.get('ok'))}")
+    return 0
 
 
 if __name__ == "__main__":

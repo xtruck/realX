@@ -36,7 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from engines import CloudPipeline, MAX_REFERENCE_BYTES, RESOLUTIONS, VALID_ENGINES, VALID_UPSCALERS
+from engines import CloudPipeline, MAX_REFERENCE_BYTES, RESOLUTIONS, VALID_ENGINES, VALID_UPSCALERS, check_image_header_dims
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 log = logging.getLogger("realx.cloud_gpu.server")
@@ -119,9 +119,13 @@ class ConfigPayload(BaseModel):
 
 
 class OfferPayload(BaseModel):
-    sdp: str
-    type: str
+    sdp: str = Field(..., max_length=65536)
+    type: str = Field(..., max_length=32)
     ice_servers: list[dict[str, Any]] | None = None
+
+
+MAX_ACTIVE_PEERS = 8
+MAX_FRAME_BYTES = 8 * 1024 * 1024
 
 
 def _default_ice_servers() -> list[dict[str, Any]]:
@@ -160,7 +164,8 @@ if HAS_AIORTC:
                     bgr = frame.to_ndarray(format="bgr24")
                     self._latest = (bgr, frame.pts, frame.time_base)
                     self._event.set()
-            except Exception:
+            except Exception as exc:
+                log.warning("WebRTC source drain stopped: %s", type(exc).__name__)
                 self._closed = True
                 self._event.set()
 
@@ -197,7 +202,7 @@ def create_app(
     active_token = (token or os.environ.get("REALX_CLOUD_TOKEN") or "").strip()
     if not active_token:
         active_token = secrets.token_urlsafe(32)
-        log.warning("REALX_CLOUD_TOKEN not set; generated ephemeral token: %s", active_token)
+        log.warning("REALX_CLOUD_TOKEN not set; generated ephemeral session token")
 
     pipeline = CloudPipeline(engine_id=engine_id, resolution=resolution, upscaler_mode=upscaler)
     pcs: set[Any] = set()
@@ -220,6 +225,10 @@ def create_app(
             raise HTTPException(status_code=401, detail="Bearer access token required")
         if not _token_ok(authorization[7:].strip()):
             raise HTTPException(status_code=401, detail="Invalid access token")
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, bool]:
+        return {"ok": True}
 
     @app.get("/api/health", dependencies=[Depends(require_auth)])
     async def health() -> dict[str, Any]:
@@ -272,6 +281,10 @@ def create_app(
                 return
         except Exception:
             await ws.close(code=4401, reason="Authentication required")
+            return
+
+        if len(pcs) + len(ws_clients) >= MAX_ACTIVE_PEERS:
+            await ws.close(code=4429, reason="Too many active peers")
             return
 
         ws_clients.add(ws)
@@ -328,7 +341,7 @@ def create_app(
             except WebSocketDisconnect:
                 pass
             except Exception:
-                pass
+                log.exception("unexpected error in /ws/stream reader")
             finally:
                 closed = True
                 frame_ready.set()
@@ -345,6 +358,10 @@ def create_app(
                     continue
 
                 def _run_one(buf: bytes) -> bytes | None:
+                    try:
+                        check_image_header_dims(buf)
+                    except ValueError:
+                        return None
                     arr = np.frombuffer(buf, dtype=np.uint8)
                     bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                     if bgr is None or bgr.size == 0:
@@ -358,7 +375,11 @@ def create_app(
                 if encoded and not closed:
                     await ws.send_bytes(encoded)
         except Exception:
-            pass
+            log.exception("unexpected error in /ws/stream inference loop")
+            try:
+                await ws.close(code=1011, reason="Internal stream error")
+            except Exception:
+                pass
         finally:
             closed = True
             reader_task.cancel()
@@ -371,6 +392,8 @@ def create_app(
     async def webrtc_offer(payload: OfferPayload) -> dict[str, str]:
         if not HAS_AIORTC:
             raise HTTPException(status_code=503, detail="aiortc is not installed on this worker; use /ws/stream or install aiortc")
+        if len(pcs) + len(ws_clients) >= MAX_ACTIVE_PEERS:
+            raise HTTPException(status_code=429, detail="Too many active peers")
         ice_dicts = payload.ice_servers or _default_ice_servers()
         ice_objs = [
             RTCIceServer(
@@ -413,9 +436,20 @@ def create_app(
     @app.post("/api/frame", dependencies=[Depends(require_auth)])
     async def process_single_frame(request: Request) -> Response:
         """Diagnostic HTTP single-frame fallback (JPEG in -> JPEG out)."""
-        raw = await request.body()
-        if not raw or len(raw) > 8 * 1024 * 1024:
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_FRAME_BYTES:
+                raise HTTPException(status_code=413, detail="Frame JPEG exceeds 8 MB limit")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        if not raw:
             raise HTTPException(status_code=400, detail="Frame JPEG must be 1 byte..8 MB")
+        try:
+            check_image_header_dims(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
         arr = np.frombuffer(raw, dtype=np.uint8)
         bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if bgr is None or bgr.size == 0:

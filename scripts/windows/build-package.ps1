@@ -1,13 +1,14 @@
 <#
 .SYNOPSIS
   Build a standalone Windows portable package (dist\realx + dist\realX-windows-x64.zip)
-  and optional Inno Setup installer (dist\realX-Setup-0.2.0.exe).
+  and optional Inno Setup installer (dist\realX-Setup-0.2.1.exe).
 #>
 [CmdletBinding()]
 param(
   [switch]$SkipWebBuild,
   [switch]$SkipNativeBuild,
-  [switch]$SkipZip
+  [switch]$SkipZip,
+  [switch]$AllowMissingNative
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -65,6 +66,14 @@ if ($LASTEXITCODE -ne 0) { throw "realx.exe --version failed" }
 if ($LASTEXITCODE -ne 0) { throw "realx.exe selftest failed" }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $distDir 'realX-app.ps1') -Check -Port 8799
 if ($LASTEXITCODE -ne 0) { throw "packaged realX-app.ps1 -Check failed" }
+
+if (-not $AllowMissingNative) {
+  foreach ($mfFile in @('_internal\vcam_mf\realx_vcam_mf.dll', '_internal\vcam_mf\realx_vcam_register.exe')) {
+    if (-not (Test-Path (Join-Path $distDir $mfFile))) {
+      throw "Missing native virtual camera binary: $mfFile (build native/vcam_mf first or pass -AllowMissingNative)"
+    }
+  }
+}
 
 if (-not $SkipZip) {
   $zipPath = Join-Path $repo 'dist\realX-windows-x64.zip'
