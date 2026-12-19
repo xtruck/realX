@@ -38,22 +38,31 @@ HMODULE g_module = nullptr;
 // ---- latest picture, filled by the pipe thread, read by the stream thread -------------------------------------------
 class FrameStore {
 public:
-    FrameStore() : data_(kFrameBytes, 0) { Grey(data_); }
+    FrameStore() : data_(kFrameBytes, 0), grey_(kFrameBytes, 0) {
+        Grey(data_);
+        Grey(grey_);
+        stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    }
+    ~FrameStore() {
+        Stop();
+        if (stopEvent_) { CloseHandle(stopEvent_); stopEvent_ = nullptr; }
+    }
     void Start() {
         stop_ = false;
+        if (stopEvent_) ResetEvent(stopEvent_);
         th_ = std::thread([this] { Run(); });
     }
     void Stop() {
         stop_ = true;
+        if (stopEvent_) SetEvent(stopEvent_);
         if (th_.joinable()) {
-            CancelSynchronousIo(th_.native_handle());  // unblocks a ReadFile on the pipe
             th_.join();
         }
     }
     void Copy(uint8_t* dst) {
         std::lock_guard<std::mutex> lk(m_);
-        if (GetTickCount64() - last_ > kStaleMs) Grey(grey_, true);
-        const std::vector<uint8_t>& src = (GetTickCount64() - last_ > kStaleMs) ? grey_ : data_;
+        const ULONGLONG now = GetTickCount64();
+        const std::vector<uint8_t>& src = (now - last_ > kStaleMs) ? grey_ : data_;
         std::memcpy(dst, src.data(), kFrameBytes);
     }
 
@@ -68,14 +77,18 @@ private:
         realx::Header h{};
         std::vector<uint8_t> nv12;
         while (!stop_) {
-            if (reader.ReadFrame(h, nv12)) {
-                if (h.width == kWidth && h.height == kHeight) {  // any other size is ignored, never stretched
+            if (reader.ReadFrame(h, nv12, stopEvent_, kWidth, kHeight)) {
+                if (h.width == kWidth && h.height == kHeight && nv12.size() == kFrameBytes) {
                     std::lock_guard<std::mutex> lk(m_);
                     data_.swap(nv12);
                     last_ = GetTickCount64();
                 }
             } else {
-                Sleep(100);  // no realX running yet, or a damaged message: try again
+                if (stopEvent_) {
+                    if (WaitForSingleObject(stopEvent_, 100) == WAIT_OBJECT_0) break;
+                } else {
+                    Sleep(100);
+                }
             }
         }
     }
@@ -83,6 +96,7 @@ private:
     std::vector<uint8_t> data_, grey_;
     ULONGLONG last_ = 0;
     std::atomic<bool> stop_{false};
+    HANDLE stopEvent_ = nullptr;
     std::thread th_;
 };
 
@@ -92,12 +106,15 @@ class Source;
 class Stream : public IMFMediaStream2 {
 public:
     Stream(IMFMediaSource* src, IMFStreamDescriptor* sd, FrameStore* store) : src_(src), sd_(sd), store_(store) {
-        MFCreateEventQueue(&q_);
+        if (sd_) sd_->AddRef();
         ++g_objects;
     }
     ~Stream() {
+        Shutdown();
+        if (sd_) { sd_->Release(); sd_ = nullptr; }
         --g_objects;
     }
+    HRESULT Init() { return MFCreateEventQueue(&q_); }
 
     // IUnknown
     STDMETHODIMP QueryInterface(REFIID r, void** p) override {
@@ -112,28 +129,55 @@ public:
     STDMETHODIMP_(ULONG) Release() override { ULONG n = --ref_; if (!n) delete this; return n; }
 
     // IMFMediaEventGenerator
-    STDMETHODIMP GetEvent(DWORD f, IMFMediaEvent** e) override { return q_->GetEvent(f, e); }
-    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* c, IUnknown* s) override { return q_->BeginGetEvent(c, s); }
-    STDMETHODIMP EndGetEvent(IMFAsyncResult* r, IMFMediaEvent** e) override { return q_->EndGetEvent(r, e); }
+    STDMETHODIMP GetEvent(DWORD f, IMFMediaEvent** e) override {
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT hr = q->GetEvent(f, e);
+        q->Release();
+        return hr;
+    }
+    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* c, IUnknown* s) override {
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT hr = q->BeginGetEvent(c, s);
+        q->Release();
+        return hr;
+    }
+    STDMETHODIMP EndGetEvent(IMFAsyncResult* r, IMFMediaEvent** e) override {
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT hr = q->EndGetEvent(r, e);
+        q->Release();
+        return hr;
+    }
     STDMETHODIMP QueueEvent(MediaEventType t, REFGUID g, HRESULT hr, const PROPVARIANT* v) override {
-        return q_->QueueEventParamVar(t, g, hr, v);
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT out = q->QueueEventParamVar(t, g, hr, v);
+        q->Release();
+        return out;
     }
 
     // IMFMediaStream
     STDMETHODIMP GetMediaSource(IMFMediaSource** s) override {
         if (!s) return E_POINTER;
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !src_) return MF_E_SHUTDOWN;
         *s = src_;
         src_->AddRef();
         return S_OK;
     }
     STDMETHODIMP GetStreamDescriptor(IMFStreamDescriptor** d) override {
         if (!d) return E_POINTER;
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !sd_) return MF_E_SHUTDOWN;
         *d = sd_;
         sd_->AddRef();
         return S_OK;
     }
     STDMETHODIMP RequestSample(IUnknown* token) override {
         std::lock_guard<std::mutex> lk(m_);
+        if (shut_) return MF_E_SHUTDOWN;
         if (!running_) return MF_E_MEDIA_SOURCE_WRONGSTATE;
         if (token) token->AddRef();
         pending_.push_back(token);
@@ -142,20 +186,32 @@ public:
     }
 
     // IMFMediaStream2
-    STDMETHODIMP SetStreamState(MF_STREAM_STATE s) override { state_ = s; return S_OK; }
-    STDMETHODIMP GetStreamState(MF_STREAM_STATE* s) override { if (!s) return E_POINTER; *s = state_; return S_OK; }
+    STDMETHODIMP SetStreamState(MF_STREAM_STATE s) override {
+        std::lock_guard<std::mutex> lk(m_);
+        state_ = s;
+        return S_OK;
+    }
+    STDMETHODIMP GetStreamState(MF_STREAM_STATE* s) override {
+        if (!s) return E_POINTER;
+        std::lock_guard<std::mutex> lk(m_);
+        *s = state_;
+        return S_OK;
+    }
 
     void Start() {
         {
             std::lock_guard<std::mutex> lk(m_);
-            if (running_) return;
+            if (shut_ || running_) return;
             running_ = true;
             stop_ = false;
         }
         worker_ = std::thread([this] { Deliver(); });
-        PROPVARIANT v;
-        PropVariantInit(&v);
-        q_->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, &v);
+        if (IMFMediaEventQueue* q = SnapshotQueue()) {
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            q->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, &v);
+            q->Release();
+        }
     }
     void Stop() {
         {
@@ -166,19 +222,41 @@ public:
             cv_.notify_all();
         }
         if (worker_.joinable()) worker_.join();
-        std::lock_guard<std::mutex> lk(m_);
-        for (IUnknown* t : pending_) if (t) t->Release();
-        pending_.clear();
-        PROPVARIANT v;
-        PropVariantInit(&v);
-        q_->QueueEventParamVar(MEStreamStopped, GUID_NULL, S_OK, &v);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            for (IUnknown* t : pending_) if (t) t->Release();
+            pending_.clear();
+        }
+        if (IMFMediaEventQueue* q = SnapshotQueue()) {
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            q->QueueEventParamVar(MEStreamStopped, GUID_NULL, S_OK, &v);
+            q->Release();
+        }
     }
     void Shutdown() {
         Stop();
-        if (q_) q_->Shutdown();
+        IMFMediaEventQueue* q = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            shut_ = true;
+            src_ = nullptr;
+            q = q_;
+            q_ = nullptr;
+        }
+        if (q) {
+            q->Shutdown();
+            q->Release();
+        }
     }
 
 private:
+    IMFMediaEventQueue* SnapshotQueue() {
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !q_) return nullptr;
+        q_->AddRef();
+        return q_;
+    }
     void Deliver() {
         using clock = std::chrono::steady_clock;
         const auto period = std::chrono::nanoseconds(1000000000LL * kFpsDen / kFpsNum);
@@ -209,7 +287,10 @@ private:
                         sample->SetSampleTime(MFGetSystemTime());
                         sample->SetSampleDuration(10000000LL * kFpsDen / kFpsNum);
                         if (token) sample->SetUnknown(MFSampleExtension_Token, token);
-                        q_->QueueEventParamUnk(MEMediaSample, GUID_NULL, S_OK, sample);
+                        if (IMFMediaEventQueue* q = SnapshotQueue()) {
+                    q->QueueEventParamUnk(MEMediaSample, GUID_NULL, S_OK, sample);
+                    q->Release();
+                }
                     }
                 }
             }
@@ -228,7 +309,7 @@ private:
     std::condition_variable cv_;
     std::deque<IUnknown*> pending_;
     std::thread worker_;
-    bool running_ = false, stop_ = false;
+    bool running_ = false, stop_ = false, shut_ = false;
     MF_STREAM_STATE state_ = MF_STREAM_STATE_STOPPED;
 };
 
@@ -271,7 +352,10 @@ public:
         }
         mt->Release();
         if (FAILED(hr)) return hr;
-        stream_ = new Stream(this, sd_, &store_);
+        stream_ = new (std::nothrow) Stream(this, sd_, &store_);
+        if (!stream_) return E_OUTOFMEMORY;
+        hr = stream_->Init();
+        if (FAILED(hr)) { stream_->Release(); stream_ = nullptr; return hr; }
         store_.Start();
         return S_OK;
     }
@@ -298,11 +382,33 @@ public:
     }
 
     // IMFMediaEventGenerator
-    STDMETHODIMP GetEvent(DWORD f, IMFMediaEvent** e) override { return q_->GetEvent(f, e); }
-    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* c, IUnknown* s) override { return q_->BeginGetEvent(c, s); }
-    STDMETHODIMP EndGetEvent(IMFAsyncResult* r, IMFMediaEvent** e) override { return q_->EndGetEvent(r, e); }
+    STDMETHODIMP GetEvent(DWORD f, IMFMediaEvent** e) override {
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT hr = q->GetEvent(f, e);
+        q->Release();
+        return hr;
+    }
+    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* c, IUnknown* s) override {
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT hr = q->BeginGetEvent(c, s);
+        q->Release();
+        return hr;
+    }
+    STDMETHODIMP EndGetEvent(IMFAsyncResult* r, IMFMediaEvent** e) override {
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT hr = q->EndGetEvent(r, e);
+        q->Release();
+        return hr;
+    }
     STDMETHODIMP QueueEvent(MediaEventType t, REFGUID g, HRESULT hr, const PROPVARIANT* v) override {
-        return q_->QueueEventParamVar(t, g, hr, v);
+        IMFMediaEventQueue* q = SnapshotQueue();
+        if (!q) return MF_E_SHUTDOWN;
+        HRESULT out = q->QueueEventParamVar(t, g, hr, v);
+        q->Release();
+        return out;
     }
 
     // IMFMediaSource
@@ -313,6 +419,8 @@ public:
     }
     STDMETHODIMP CreatePresentationDescriptor(IMFPresentationDescriptor** pd) override {
         if (!pd) return E_POINTER;
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !sd_) return MF_E_SHUTDOWN;
         IMFStreamDescriptor* sds[1] = {sd_};
         HRESULT hr = MFCreatePresentationDescriptor(1, sds, pd);
         if (SUCCEEDED(hr)) (*pd)->SelectStream(0);
@@ -320,34 +428,70 @@ public:
     }
     STDMETHODIMP Start(IMFPresentationDescriptor*, const GUID* fmt, const PROPVARIANT* pos) override {
         if (fmt && *fmt != GUID_NULL) return MF_E_UNSUPPORTED_TIME_FORMAT;
-        if (shut_) return MF_E_SHUTDOWN;
-        q_->QueueEventParamUnk(MENewStream, GUID_NULL, S_OK, static_cast<IMFMediaStream2*>(stream_));
-        stream_->Start();
+        IMFMediaEventQueue* q = nullptr;
+        Stream* st = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (shut_ || !q_ || !stream_) return MF_E_SHUTDOWN;
+            q = q_; q->AddRef();
+            st = stream_; st->AddRef();
+        }
+        q->QueueEventParamUnk(MENewStream, GUID_NULL, S_OK, static_cast<IMFMediaStream2*>(st));
+        st->Start();
         PROPVARIANT v;
         PropVariantInit(&v);
-        return q_->QueueEventParamVar(MESourceStarted, GUID_NULL, S_OK, pos ? pos : &v);
+        HRESULT hr = q->QueueEventParamVar(MESourceStarted, GUID_NULL, S_OK, pos ? pos : &v);
+        st->Release();
+        q->Release();
+        return hr;
     }
     STDMETHODIMP Stop() override {
-        stream_->Stop();
+        IMFMediaEventQueue* q = nullptr;
+        Stream* st = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (shut_ || !q_ || !stream_) return MF_E_SHUTDOWN;
+            q = q_; q->AddRef();
+            st = stream_; st->AddRef();
+        }
+        st->Stop();
         PROPVARIANT v;
         PropVariantInit(&v);
-        return q_->QueueEventParamVar(MESourceStopped, GUID_NULL, S_OK, &v);
+        HRESULT hr = q->QueueEventParamVar(MESourceStopped, GUID_NULL, S_OK, &v);
+        st->Release();
+        q->Release();
+        return hr;
     }
     STDMETHODIMP Pause() override { return MF_E_INVALID_STATE_TRANSITION; }
     STDMETHODIMP Shutdown() override {
-        if (shut_.exchange(true)) return S_OK;
-        if (stream_) { stream_->Shutdown(); stream_->Release(); stream_ = nullptr; }
+        Stream* st = nullptr;
+        IMFMediaEventQueue* q = nullptr;
+        IMFStreamDescriptor* sd = nullptr;
+        IMFAttributes* attrs = nullptr;
+        IMFAttributes* streamAttrs = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (shut_.exchange(true)) return S_OK;
+            st = stream_; stream_ = nullptr;
+            q = q_; q_ = nullptr;
+            sd = sd_; sd_ = nullptr;
+            attrs = attrs_; attrs_ = nullptr;
+            streamAttrs = streamAttrs_; streamAttrs_ = nullptr;
+        }
+        if (st) { st->Shutdown(); st->Release(); }
         store_.Stop();
-        if (q_) { q_->Shutdown(); q_->Release(); q_ = nullptr; }
-        if (sd_) { sd_->Release(); sd_ = nullptr; }
-        if (attrs_) { attrs_->Release(); attrs_ = nullptr; }
-        if (streamAttrs_) { streamAttrs_->Release(); streamAttrs_ = nullptr; }
+        if (q) { q->Shutdown(); q->Release(); }
+        if (sd) sd->Release();
+        if (attrs) attrs->Release();
+        if (streamAttrs) streamAttrs->Release();
         return S_OK;
     }
 
     // IMFMediaSourceEx
     STDMETHODIMP GetSourceAttributes(IMFAttributes** a) override {
         if (!a) return E_POINTER;
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !attrs_) return MF_E_SHUTDOWN;
         *a = attrs_;
         attrs_->AddRef();
         return S_OK;
@@ -355,6 +499,8 @@ public:
     STDMETHODIMP GetStreamAttributes(DWORD id, IMFAttributes** a) override {
         if (!a) return E_POINTER;
         if (id != 0) return MF_E_INVALIDSTREAMNUMBER;
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !streamAttrs_) return MF_E_SHUTDOWN;
         *a = streamAttrs_;
         streamAttrs_->AddRef();
         return S_OK;
@@ -370,6 +516,14 @@ public:
     STDMETHODIMP KsEvent(PKSEVENT, ULONG, LPVOID, ULONG, ULONG*) override { return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND); }
 
 private:
+    IMFMediaEventQueue* SnapshotQueue() {
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || !q_) return nullptr;
+        q_->AddRef();
+        return q_;
+    }
+
+    std::mutex m_;
     std::atomic<ULONG> ref_{1};
     std::atomic<bool> shut_{false};
     IMFMediaEventQueue* q_ = nullptr;
@@ -489,19 +643,23 @@ STDAPI DllCanUnloadNow() { return (g_objects == 0 && g_locks == 0) ? S_OK : S_FA
 // Registration is the owner's action (administrator rights, regsvr32). It writes this DLL's own path only.
 STDAPI DllRegisterServer() {
     wchar_t path[MAX_PATH];
-    if (!GetModuleFileNameW(g_module, path, MAX_PATH)) return HRESULT_FROM_WIN32(GetLastError());
+    DWORD len = GetModuleFileNameW(g_module, path, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return HRESULT_FROM_WIN32(len ? ERROR_INSUFFICIENT_BUFFER : GetLastError());
     HKEY key = nullptr;
     const wchar_t* sub = L"Software\\Classes\\CLSID\\{7B3A1F52-5C0E-4D8A-9B61-2E4F8A6C1D30}\\InprocServer32";
     LSTATUS s = RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr);
     if (s != ERROR_SUCCESS) return HRESULT_FROM_WIN32(s);
-    RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(path), DWORD((wcslen(path) + 1) * sizeof(wchar_t)));
-    const wchar_t* model = L"Both";
-    RegSetValueExW(key, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(model), DWORD((wcslen(model) + 1) * sizeof(wchar_t)));
+    s = RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(path), DWORD((wcslen(path) + 1) * sizeof(wchar_t)));
+    if (s == ERROR_SUCCESS) {
+        const wchar_t* model = L"Both";
+        s = RegSetValueExW(key, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(model), DWORD((wcslen(model) + 1) * sizeof(wchar_t)));
+    }
     RegCloseKey(key);
-    return S_OK;
+    return (s == ERROR_SUCCESS) ? S_OK : HRESULT_FROM_WIN32(s);
 }
 
 STDAPI DllUnregisterServer() {
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\{7B3A1F52-5C0E-4D8A-9B61-2E4F8A6C1D30}");
-    return S_OK;
+    LSTATUS s = RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\{7B3A1F52-5C0E-4D8A-9B61-2E4F8A6C1D30}");
+    if (s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND) return S_OK;
+    return HRESULT_FROM_WIN32(s);
 }

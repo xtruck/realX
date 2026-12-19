@@ -10,9 +10,33 @@ const $ = (id) => document.getElementById(id);
 const JWT_KEY = "realx.saas.jwt";
 const URL_KEY = "realx.saas.url";
 
+function normalizeCentralUrl(raw) {
+  const s = String(raw || "").trim() || "http://127.0.0.1:8780";
+  let u;
+  try { u = new URL(s); } catch { throw new Error("URL du serveur central invalide."); }
+  const isLoopback = u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+  if (u.protocol !== "https:" && !isLoopback) {
+    throw new Error("Utilisez HTTPS (ou http://127.0.0.1 / localhost en local).");
+  }
+  return u.origin;
+}
+
+function fileToDataUri(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Impossible de lire la photo."));
+    reader.readAsDataURL(file);
+  });
+}
+
 let authMode = "login";
-let jwt = localStorage.getItem(JWT_KEY) || "";
-let centralUrl = localStorage.getItem(URL_KEY) || "http://127.0.0.1:8780";
+let jwt = sessionStorage.getItem(JWT_KEY) || "";
+let centralUrl = (() => {
+  try { return normalizeCentralUrl(localStorage.getItem(URL_KEY) || "http://127.0.0.1:8780"); }
+  catch { return "http://127.0.0.1:8780"; }
+})();
+let previewBlobUrl = "";
 let currentUser = null;
 let selectedTier = "standard_gpu";
 let selectedCreativeMode = "character";
@@ -67,10 +91,11 @@ function setBillingMsg(msg, isOk = false) {
 }
 
 async function api(path, { method = "GET", body = null, auth = true } = {}) {
+  const base = normalizeCentralUrl(centralUrl);
   const headers = {};
   if (body !== null) headers["Content-Type"] = "application/json";
   if (auth && jwt) headers["Authorization"] = `Bearer ${jwt}`;
-  const resp = await fetch(`${centralUrl.replace(/\/+$/, "")}${path}`, {
+  const resp = await fetch(`${base}${path}`, {
     method,
     headers,
     body: body !== null ? JSON.stringify(body) : undefined,
@@ -212,7 +237,12 @@ async function handleCheckout() {
     });
     if (!res.ok) throw new Error(res.data?.error || "checkout_failed");
     if (res.data.mode === "live" && res.data.checkout_url) {
-      window.open(res.data.checkout_url, "_blank", "noopener,noreferrer");
+      let targetUrl;
+      try { targetUrl = new URL(res.data.checkout_url); } catch { targetUrl = null; }
+      if (!targetUrl || targetUrl.protocol !== "https:") {
+        throw new Error("URL de paiement Stripe invalide.");
+      }
+      window.open(targetUrl.toString(), "_blank", "noopener,noreferrer");
       setBillingMsg("Finalisez le paiement dans la fenêtre ouverte, puis rechargez votre solde.", true);
       return;
     }
@@ -295,16 +325,15 @@ async function launchCall() {
 
     if (res.data.provider === "vidu_realtime" && res.data.connection?.live_id) {
       const prompt = buildCreativePrompt(selectedCreativeMode, $("promptInput").value || "");
+      const refDataUri = await fileToDataUri(selectedFile);
       viduClient = createViduRealtimeClient({
         liveId: res.data.connection.live_id,
         clientSecret: res.data.connection.client_secret,
         wsBase: res.data.connection.ws_base,
-        onError: () => setStudioStatus("Connexion Vidu interrompue, bascule locale active.", true),
+        onError: () => setStudioStatus("Connexion Vidu interrompue.", true),
       });
-      await viduClient.connect().catch(() => {});
-      if (viduClient.isConnected()) {
-        await viduClient.updateEditing({ prompt }).catch(() => {});
-      }
+      await viduClient.connect();
+      await viduClient.updateEditing({ prompt, images: [refDataUri] });
     }
 
     freezeMonitor = createFrameFreezeMonitor({
@@ -315,19 +344,31 @@ async function launchCall() {
     });
     freezeMonitor.attachVideo($("localCam"));
 
+    let hbFailures = 0;
     heartbeatTimer = setInterval(async () => {
       if (!sessionActive || !activeSessionId) return;
       const secs = Math.max(1, Math.round((Date.now() - sessionStartMs) / 1000));
-      const hb = await api("/v1/live/heartbeat", {
-        method: "POST",
-        body: { session_id: activeSessionId, cumulative_seconds: secs },
-      }).catch(() => null);
-      if (hb?.ok) {
-        renderUser({ ...currentUser, credits: hb.data.credits_balance });
-        if (hb.data.exhausted) {
-          await stopCall("Crédits épuisés — rechargez pour continuer.");
-          openBillingModal("Votre solde est à 0 crédit.");
+      let hb = null;
+      try {
+        hb = await api("/v1/live/heartbeat", {
+          method: "POST",
+          body: { session_id: activeSessionId, cumulative_seconds: secs },
+        });
+      } catch {
+        hb = null;
+      }
+      if (!hb || !hb.ok) {
+        hbFailures += 1;
+        if (hbFailures >= 3) {
+          setStudioStatus("Connexion au serveur de facturation perdue — vérifiez le réseau.", true);
         }
+        return;
+      }
+      hbFailures = 0;
+      renderUser({ ...currentUser, credits: hb.data.credits_balance });
+      if (hb.data.exhausted) {
+        await stopCall("Crédits épuisés — rechargez pour continuer.");
+        openBillingModal("Votre solde est à 0 crédit.");
       }
     }, 5000);
 
@@ -344,14 +385,21 @@ async function enterStudio(user) {
   renderUser(user);
   showView("studio");
   await refreshVcamDiag();
-  ensureCamera().catch(() => {});
+  ensureCamera().catch((err) => {
+    setStudioStatus(`Webcam indisponible : ${err?.message || "accès refusé"}`, true);
+  });
 }
 
 function wireAuth() {
   $("centralUrl").value = centralUrl;
   $("centralUrl").addEventListener("input", () => {
-    centralUrl = $("centralUrl").value.trim() || "http://127.0.0.1:8780";
-    localStorage.setItem(URL_KEY, centralUrl);
+    try {
+      centralUrl = normalizeCentralUrl($("centralUrl").value);
+      localStorage.setItem(URL_KEY, centralUrl);
+      setAuthAlert("");
+    } catch (err) {
+      setAuthAlert(err?.message || "URL invalide.");
+    }
   });
 
   const setTab = (mode) => {
@@ -382,7 +430,7 @@ function wireAuth() {
       return;
     }
     jwt = res.data.token;
-    localStorage.setItem(JWT_KEY, jwt);
+    sessionStorage.setItem(JWT_KEY, jwt);
     const acc = await api("/v1/auth/accept-terms", { method: "POST", body: {} });
     await enterStudio(acc.ok ? acc.data.user : res.data.user);
   });
@@ -395,15 +443,18 @@ function wireAuth() {
     const email = $("authEmail").value.trim() || "demo.client@realx.local";
     const res = await api("/v1/auth/google", {
       method: "POST",
-      body: { email, display_name: email.split("@")[0] },
+      body: { demo_google: true, email, display_name: email.split("@")[0] },
       auth: false,
     }).catch(() => null);
     if (!res || !res.ok) {
-      setAuthAlert(res?.data?.error || "Connexion Google indisponible.");
+      const msg = res?.data?.error === "google_oauth_not_configured"
+        ? "Connexion Google OAuth non configurée sur ce serveur (utilisez email + mot de passe)."
+        : (res?.data?.error || "Connexion Google indisponible.");
+      setAuthAlert(msg);
       return;
     }
     jwt = res.data.token;
-    localStorage.setItem(JWT_KEY, jwt);
+    sessionStorage.setItem(JWT_KEY, jwt);
     const acc = await api("/v1/auth/accept-terms", { method: "POST", body: {} });
     await enterStudio(acc.ok ? acc.data.user : res.data.user);
   });
@@ -415,7 +466,7 @@ function wireStudio() {
     endVcamPump();
     await vcam.stop().catch(() => {});
     jwt = "";
-    localStorage.removeItem(JWT_KEY);
+    sessionStorage.removeItem(JWT_KEY);
     showView("auth");
   });
   $("topupBtn").addEventListener("click", () => openBillingModal());
@@ -433,7 +484,11 @@ function wireStudio() {
     selectedFile = f;
     selectedSha = await sha256Hex(f);
     $("photoLabel").textContent = `${f.name} (${Math.round(f.size / 1024)} Ko)`;
-    $("avatarPreview").src = URL.createObjectURL(f);
+    if (previewBlobUrl) {
+      try { URL.revokeObjectURL(previewBlobUrl); } catch { /* ignore */ }
+    }
+    previewBlobUrl = URL.createObjectURL(f);
+    $("avatarPreview").src = previewBlobUrl;
     $("avatarPreview").hidden = false;
   });
 
@@ -499,8 +554,12 @@ async function boot() {
       await enterStudio(me.data.user);
       return;
     }
-    jwt = "";
-    localStorage.removeItem(JWT_KEY);
+    if (me && (me.status === 401 || me.status === 403)) {
+      jwt = "";
+      sessionStorage.removeItem(JWT_KEY);
+    } else if (!me) {
+      setAuthAlert("Serveur central temporairement injoignable — réessayez.");
+    }
   }
   showView("auth");
 }

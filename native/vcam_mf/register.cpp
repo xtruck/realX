@@ -88,7 +88,7 @@ static int RunComRegistration(bool doInstall) {
         std::fflush(stdout);
         return 1;
     }
-    HMODULE mod = LoadLibraryW(dllPath);
+    HMODULE mod = LoadLibraryExW(dllPath, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!mod) {
         HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
         std::printf("{\"event\":\"%s\",\"ok\":false,\"needs_admin\":false,\"hresult\":\"0x%08lx\"}\n",
@@ -173,6 +173,7 @@ static int RunHeadless() {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (argc >= 2) {
         if (std::wcscmp(argv[1], L"probe") == 0) {
             return RunProbe();
@@ -190,8 +191,13 @@ int wmain(int argc, wchar_t** argv) {
         return 64;
     }
 
-    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) || FAILED(MFStartup(MF_VERSION))) {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+        std::fputs("COM could not start.\n", stderr);
+        return 1;
+    }
+    if (FAILED(MFStartup(MF_VERSION))) {
         std::fputs("Media Foundation could not start.\n", stderr);
+        CoUninitialize();
         return 1;
     }
     IMFVirtualCamera* cam = nullptr;
@@ -206,6 +212,7 @@ int wmain(int argc, wchar_t** argv) {
     hr = cam->Start(nullptr);
     if (FAILED(hr)) {
         std::fprintf(stderr, "Start failed: 0x%08lx\n", hr);
+        cam->Remove();
         cam->Release();
         MFShutdown();
         CoUninitialize();

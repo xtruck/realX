@@ -125,6 +125,7 @@ export function createViduRealtimeClient({
           return;
         }
         if (ws === socket && !closedByUs) {
+          clearPending(new Error("vidu_connection_lost"));
           scheduleReconnect();
         }
       };
@@ -157,7 +158,11 @@ export function createViduRealtimeClient({
     }
     onStateChange("reconnecting");
     reconnectTimer = setTimeout(() => {
-      if (!closedByUs) openOnce().catch((e) => onError(e));
+      if (closedByUs) return;
+      openOnce().catch((e) => {
+        onError(e);
+        if (!closedByUs) scheduleReconnect();
+      });
     }, 1000);
   }
 

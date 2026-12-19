@@ -69,6 +69,50 @@ test("createViduRealtimeClient handles CONN_INIT, live EDITING updates (max 2 im
   assert.equal(client.isConnected(), false);
 });
 
+test("createViduRealtimeClient retries reconnect after failed attempt and rejects pending EDITING on drop", async () => {
+  let attempt = 0;
+  const states = [];
+  let activeSock = null;
+  const client = createViduRealtimeClient({
+    liveId: "live_2",
+    clientSecret: "sec_2",
+    onStateChange: (s) => states.push(s),
+    onError: () => {},
+    wsFactory: () => {
+      attempt += 1;
+      const sock = {
+        readyState: 0,
+        listeners: {},
+        addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+        emit(ev, data) { for (const fn of this.listeners[ev] || []) fn(data); },
+        send(raw) {
+          const msg = JSON.parse(raw);
+          if (msg.type === "CONN_INIT") {
+            queueMicrotask(() => this.emit("message", { data: JSON.stringify({ type: "CONN_INIT_ACK", payload: { conn_init_ack: { success: true } } }) }));
+          }
+        },
+        close() { this.readyState = 3; },
+      };
+      activeSock = sock;
+      if (attempt === 2) {
+        queueMicrotask(() => sock.emit("close", {}));
+      } else {
+        queueMicrotask(() => { sock.readyState = 1; sock.emit("open", {}); });
+      }
+      return sock;
+    },
+  });
+
+  await client.connect();
+  const editPromise = client.updateEditing({ prompt: "neon" });
+  activeSock.emit("close", {});
+  await assert.rejects(editPromise, /vidu_connection_lost/);
+  await new Promise((r) => setTimeout(r, 2300));
+  assert.ok(attempt >= 3, `expected >= 3 attempts across failed reconnect, got ${attempt}`);
+  assert.equal(client.isConnected(), true);
+  client.disconnect();
+});
+
 test("app.html enforces strict CSP (zero inline scripts or onclick) and defaults virtual camera to mfcam", () => {
   const html = readFileSync(new URL("../src/app/app.html", import.meta.url), "utf8");
   assert.ok(!/onclick=/i.test(html), "no inline onclick handlers");

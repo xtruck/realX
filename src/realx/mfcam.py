@@ -232,8 +232,13 @@ class MfCamBackend:
         except Exception:
             try:
                 proc.terminate()
+                proc.wait(timeout=1.5)
             except Exception:
-                pass
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
         for stream in (proc.stdout, proc.stderr):
             try:
                 if stream is not None:
@@ -253,8 +258,38 @@ class MfCamBackend:
         k32.DisconnectNamedPipe.argtypes = [ctypes.c_void_p]
         k32.CloseHandle.argtypes = [ctypes.c_void_p]
         buf = max(width * height * 3 // 2 + HEADER.size, 1 << 16) * 2
-        handle = k32.CreateNamedPipeW(self._pipe_name, _PIPE_ACCESS_OUTBOUND | _FIRST_INSTANCE,
-                                      _PIPE_TYPE_BYTE | _PIPE_NOWAIT | _PIPE_REJECT_REMOTE, 1, buf, 0, 0, None)
+        class _SECURITY_ATTRIBUTES(ctypes.Structure):
+            _fields_ = [
+                ("nLength", ctypes.c_uint32),
+                ("lpSecurityDescriptor", ctypes.c_void_p),
+                ("bInheritHandle", ctypes.c_int),
+            ]
+
+        sd = ctypes.c_void_p(None)
+        sa_ptr = None
+        try:
+            adv = ctypes.WinDLL("advapi32", use_last_error=True)
+            adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+                ctypes.c_wchar_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32),
+            ]
+            adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = ctypes.c_int
+            # SYSTEM, Builtin Admins, Owner/current user: GA; LOCAL SERVICE (FrameServer): GR
+            sddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;GR;;;LS)"
+            if adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
+                sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd.value, 0)
+                sa_ptr = ctypes.byref(sa)
+        except Exception:
+            sd = ctypes.c_void_p(None)
+            sa_ptr = None
+
+        try:
+            handle = k32.CreateNamedPipeW(self._pipe_name, _PIPE_ACCESS_OUTBOUND | _FIRST_INSTANCE,
+                                          _PIPE_TYPE_BYTE | _PIPE_NOWAIT | _PIPE_REJECT_REMOTE, 1, buf, 0, 0, sa_ptr)
+        finally:
+            if sd.value:
+                k32.LocalFree.argtypes = [ctypes.c_void_p]
+                k32.LocalFree.restype = ctypes.c_void_p
+                k32.LocalFree(sd)
         if handle in (None, _INVALID_HANDLE):
             raise VcamError("device_unavailable", "the mfcam pipe is already in use by another process")
         self._k32, self._handle, self._size = k32, handle, (width, height)
@@ -299,6 +334,9 @@ class MfCamBackend:
         if handle is not None and self._k32 is not None:
             try:
                 self._k32.DisconnectNamedPipe(handle)
+            except Exception:
+                pass
+            try:
                 self._k32.CloseHandle(handle)
             except Exception:
                 pass
