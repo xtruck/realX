@@ -6,14 +6,14 @@
 <title>realX • Studio Cloud GPU 4K</title>
 <style>
   :root {
-    --bg-base: #070a12;
-    --bg-surface: #0e1424;
-    --bg-card: #131b2e;
+    --bg-base: #06080f;
+    --bg-surface: rgba(14, 20, 36, 0.88);
+    --bg-card: #111829;
     --bg-elev: #1a243d;
-    --border-subtle: #24314f;
-    --border-strong: #364974;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(56, 189, 248, 0.42);
     --primary: #3b82f6;
-    --primary-grad: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+    --primary-grad: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
     --ok: #10b981;
     --warn: #f59e0b;
     --danger: #ef4444;
@@ -23,25 +23,51 @@
     --radius-md: 12px;
     --radius-lg: 18px;
     color-scheme: dark;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
     font-variant-numeric: tabular-nums;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html, body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top right, #111a33 0%, var(--bg-base) 55%); color: var(--text-main); line-height: 1.5; }
-  main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 64px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #06080f; }
+  ::-webkit-scrollbar-thumb { background: #24314f; border-radius: 999px; }
+  html, body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(1200px 600px at 85% -10%, rgba(56, 189, 248, 0.08), transparent 60%),
+                radial-gradient(900px 500px at 10% 0%, rgba(124, 58, 237, 0.09), transparent 55%),
+                var(--bg-base);
+    color: var(--text-main);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 1240px; margin: 0 auto; padding: 18px 22px 64px; }
 
-  .header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; border-bottom: 1px solid var(--border-subtle); padding-bottom: 14px; margin-bottom: 18px; }
+  .header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin: 0 -22px 18px;
+    padding: 12px 22px;
+    background: rgba(6, 8, 15, 0.78);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
   .brand { display: flex; align-items: center; gap: 10px; }
-  .pill { background: var(--primary-grad); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .pill { background: var(--primary-grad); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.06em; box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35); }
   h1 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
   nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .nav-btn { color: var(--text-muted); text-decoration: none; font-size: 13px; font-weight: 500; padding: 7px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-surface); cursor: pointer; transition: border-color 0.15s, color 0.15s; }
-  .nav-btn:hover { color: #fff; border-color: var(--primary); }
-  .nav-btn[aria-pressed="true"] { color: #fff; border-color: var(--ok); background: rgba(16, 185, 129, 0.14); }
+  .nav-btn { color: var(--text-muted); text-decoration: none; font-size: 13px; font-weight: 500; padding: 7px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-surface); cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+  .nav-btn:hover { color: #fff; border-color: var(--border-strong); background: var(--bg-elev); }
+  .nav-btn[aria-pressed="true"] { color: #fff; border-color: var(--ok); background: rgba(16, 185, 129, 0.16); }
 
-  #wrap { position: relative; border-radius: var(--radius-lg); background: #000; overflow: hidden; box-shadow: 0 24px 52px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle); margin-bottom: 14px; }
-  #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: radial-gradient(circle at center, #0c1326 0%, #05070d 75%); overflow: hidden; }
+  #wrap { position: relative; border-radius: var(--radius-lg); background: #000; overflow: hidden; box-shadow: 0 28px 60px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--border-subtle); margin-bottom: 14px; }
+  #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 62vh; background: radial-gradient(circle at center, #0e162b 0%, #04060b 78%); overflow: hidden; }
   #stage.mirror #remoteVideo, #stage.mirror #fallbackImg { transform: scaleX(-1); }
   #remoteVideo, #fallbackImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
   #localCam { position: absolute; right: 14px; top: 14px; width: 184px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.28); background: #111; z-index: 4; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5); }
@@ -59,8 +85,10 @@
   .hud div { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px 12px; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .hud b { display: block; color: #fff; font-size: 14px; margin-top: 3px; text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-bottom: 18px; }
-  .card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); transition: border-color 0.18s ease; }
+  .card:hover { border-color: rgba(56, 189, 248, 0.32); }
   .card h2 { margin: 0 0 2px; font-size: 15px; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg-elev); color: #93c5fd; border: 1px solid var(--border-subtle); }
   .tag.ok { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
@@ -80,8 +108,10 @@
   .cmd-box { background: #070a12; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: #cbd5e1; word-break: break-all; }
   .warn-banner { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; }
 
-  .check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--text-muted); cursor: pointer; }
-  .check input { margin-top: 3px; }
+  .check { display: flex; align-items: flex-start; gap: 9px; font-size: 12px; color: var(--text-muted); cursor: pointer; background: rgba(14, 20, 36, 0.65); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 9px 10px; transition: border-color 0.15s; }
+  .check:hover { border-color: var(--border-strong); color: #e2e8f0; }
+  .check input { margin-top: 3px; accent-color: var(--primary); }
+  #viduOut { background: #070a12; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 9px 11px; font-size: 12px; color: #cbd5e1; word-break: break-all; }
   #photoPreview { max-height: 96px; border-radius: 8px; border: 1px solid var(--border-subtle); align-self: flex-start; }
   #status { font-size: 13px; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 11px 14px; margin: 0; }
   #status[data-kind="ok"] { border-color: rgba(16, 185, 129, 0.5); color: #a7f3d0; }
@@ -109,6 +139,7 @@
     </div>
     <nav>
       <a class="nav-btn" href="/">💻 Studio Local</a>
+      <a class="nav-btn" href="/facemesh-gpu">⚡ Studio Hybride GPU</a>
       <button id="pipBtn" class="nav-btn" type="button" aria-pressed="true">📷 Vignette Cam</button>
       <button id="mirrorBtn" class="nav-btn" type="button" aria-pressed="false">🪞 Miroir</button>
       <button id="stageOnlyBtn" class="nav-btn" type="button" aria-pressed="false">📡 Scène OBS propre</button>
@@ -280,6 +311,38 @@
         <button id="startBtn" class="btn-primary" type="button">🚀 Lancer le flux GPU en direct</button>
         <button id="stopBtn" class="btn-danger" type="button" disabled>Arrêter et effacer le GPU</button>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>4. Backend Vidu API (Clips vidéo) <span class="tag">Asynchrone</span></h2>
+      <div style="font-size:12px;color:var(--text-muted);">Génère des clips vidéo via <code>api.vidu.com</code> à partir de la photo autorisée (étape 3). Non temps réel.</div>
+      <label class="field">Clé API Vidu (ou variable d'env VIDU_API_KEY)
+        <input id="viduKey" type="password" placeholder="vda_... (en mémoire uniquement)">
+      </label>
+      <div class="field-row">
+        <label class="field">Mode
+          <select id="viduMode">
+            <option value="reference2video" selected>Reference to Video</option>
+            <option value="img2video">Image to Video</option>
+          </select>
+        </label>
+        <label class="field">Modèle Vidu
+          <select id="viduModel">
+            <option value="viduq3-turbo" selected>viduq3-turbo (Rapide)</option>
+            <option value="viduq4-preview">viduq4-preview</option>
+            <option value="viduq2-pro">viduq2-pro</option>
+            <option value="viduq2-turbo">viduq2-turbo</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">Prompt de mouvement / scène
+        <input id="viduPrompt" type="text" maxlength="500" placeholder="Mouvement naturel du visage et de la tête, éclairage cohérent">
+      </label>
+      <div class="row">
+        <button id="viduGenBtn" class="btn-primary" type="button">🎬 Générer un clip Vidu</button>
+        <button id="viduPollBtn" type="button" disabled>🔄 Vérifier le statut</button>
+      </div>
+      <div id="viduOut" style="font-size:12px;color:var(--text-muted);">Aucune tâche Vidu en cours.</div>
     </section>
   </div>
 

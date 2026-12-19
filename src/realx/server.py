@@ -25,6 +25,7 @@ from realx import __version__
 from realx import cloud_rental
 from realx import hardware
 from realx import log as rlog
+from realx import vidu
 from realx.models import BLOCKED, MANIFEST, ModelError, ensure_model
 from realx.safety.consent import ConsentError
 from realx.safety.facemesh_consent import FaceMeshConsent
@@ -33,6 +34,7 @@ from realx.vcam import VirtualCamera, VirtualCameraConfig, make_backend
 log = rlog.get_logger("server")
 
 MAX_JSON = 4096
+MAX_VIDU_JSON = 6 * 1024 * 1024  # base64 reference image + generation metadata for /api/vidu/generate
 MAX_FRAME = 3 * 1024 * 1024  # one JPEG picture for the virtual camera
 VCAM_MAX_SIDE = 4096  # checked in the JPEG header, before decoding, so a tiny file cannot claim a huge picture
 MAX_CONNECTIONS = 16
@@ -534,6 +536,8 @@ def make_handler(engine: Engine, port_getter, token: str):
                 self._json(engine.vcam_status())
             elif path == "/api/cloud/catalog":
                 self._json(cloud_rental.catalog_doc())
+            elif path == "/api/vidu/status":
+                self._json(vidu.status_doc())
             elif path == "/api/safety":
                 self._json(
                     {
@@ -644,6 +648,33 @@ def make_handler(engine: Engine, port_getter, token: str):
                         cloud_rental.terminate_runpod_pod(
                             api_key=body.get("api_key", ""),
                             pod_id=body.get("pod_id", ""),
+                        )
+                    )
+                elif parsed.path == "/api/vidu/generate":
+                    raw = self._body(MAX_VIDU_JSON)
+                    body = json.loads(raw.decode("utf-8")) if raw else {}
+                    if not isinstance(body, dict):
+                        raise ValueError("JSON body must be an object")
+                    _, img_sha = vidu.decode_and_hash_image_data_uri(body.get("image_data_uri", ""))
+                    # Structural safety gate: every real-person image sent to Vidu must have a valid signed consent record.
+                    facemesh_consent.check(body.get("consent_record"), img_sha)
+                    self._json(
+                        vidu.submit_generation(
+                            api_key=body.get("api_key"),
+                            mode=body.get("mode", "reference2video"),
+                            model=body.get("model", vidu.DEFAULT_MODEL),
+                            image_data_uri=body.get("image_data_uri", ""),
+                            prompt=body.get("prompt", ""),
+                            duration=body.get("duration", 5),
+                            resolution=body.get("resolution", "720p"),
+                        )
+                    )
+                elif parsed.path == "/api/vidu/poll":
+                    body = self._json_object()
+                    self._json(
+                        vidu.poll_task(
+                            api_key=body.get("api_key"),
+                            task_id=body.get("task_id", ""),
                         )
                     )
                 else:

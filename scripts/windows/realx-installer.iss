@@ -18,8 +18,10 @@ WizardStyle=modern
 Source: "..\..\dist\realx\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\realX Studio"; Filename: "{app}\realx.exe"; Parameters: "serve"
-Name: "{autodesktop}\realX Studio"; Filename: "{app}\realx.exe"; Parameters: "serve"
+Name: "{group}\realX Studio"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\realX-app.ps1"""; WorkingDir: "{app}"
+Name: "{group}\realX Cloud GPU"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\realX-app.ps1"" -Cloud"; WorkingDir: "{app}"
+Name: "{autodesktop}\realX Studio"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\realX-app.ps1"""; WorkingDir: "{app}"
+Name: "{autodesktop}\realX Cloud GPU"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\realX-app.ps1"" -Cloud"; WorkingDir: "{app}"
 Name: "{group}\Uninstall realX Studio"; Filename: "{uninstallexe}"
 
 [Run]

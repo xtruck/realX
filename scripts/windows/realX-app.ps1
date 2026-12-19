@@ -40,6 +40,7 @@ if ($Shortcut) {
 # 1. realx.exe
 $candidates = @(
   $env:REALX_EXE,
+  (Join-Path $here 'realx.exe'),
   (Join-Path $here '..\..\.venv\Scripts\realx.exe'),
   'D:\realx-venv\Scripts\realx.exe'
 ) | Where-Object { $_ }

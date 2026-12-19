@@ -29,6 +29,8 @@ let streamActive = false;
 let vcamPump = null;
 let podChecked = false;
 let activePodId = "";
+let activeViduTaskId = "";
+let viduPollTimer = null;
 // Virtual camera for Zoom/Meet/Teams/WhatsApp/OBS: off until the user starts it. Only the finished GPU picture goes in,
 // and only while the stream is live and the label guard passes (the same gates that decide what is visible on screen).
 const vcam = new VcamSink({ onStop: (why) => { endVcamPump(); syncVcamButton(); setStatus(`Virtual camera off: ${why}.`, "err"); } });
@@ -613,6 +615,86 @@ function saveCloudCreds() {
   } catch { /* private mode */ }
 }
 
+function fileToDataUri(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ""));
+    fr.onerror = () => reject(new Error("Could not read reference image"));
+    fr.readAsDataURL(file);
+  });
+}
+
+async function generateViduClip() {
+  const check = validateCloudConsent(selectedSha, $("consentPhoto").checked, $("consentCloud").checked);
+  if (!check.ok) { setStatus(check.reason, "err"); return; }
+  $("viduGenBtn").disabled = true;
+  $("viduOut").textContent = "Envoi de la tâche Vidu (avec consentement signé)...";
+  try {
+    const viduConsent = new ConsentClient();
+    await viduConsent.issue(selectedSha, Number($("consentHours").value || 2), true);
+    const dataUri = await fileToDataUri(selectedFile);
+    const resp = await fetch("/api/vidu/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: ($("viduKey").value || "").trim() || undefined,
+        mode: $("viduMode").value,
+        model: $("viduModel").value,
+        prompt: ($("viduPrompt").value || "").trim(),
+        duration: 5,
+        resolution: "720p",
+        image_data_uri: dataUri,
+        consent_record: viduConsent.record,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || data.detail || `HTTP ${resp.status}`);
+    activeViduTaskId = data.task_id;
+    $("viduPollBtn").disabled = false;
+    $("viduOut").textContent = `Tâche ${data.task_id} créée (${data.state}). Vérification automatique toutes les 10 s...`;
+    setStatus(`Tâche Vidu ${data.task_id} lancée.`, "ok");
+    if (viduPollTimer) clearInterval(viduPollTimer);
+    viduPollTimer = setInterval(pollViduClip, 10000);
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    $("viduOut").textContent = `Erreur Vidu : ${msg}`;
+    setStatus(`Erreur Vidu : ${msg}`, "err");
+  } finally {
+    $("viduGenBtn").disabled = false;
+  }
+}
+
+async function pollViduClip() {
+  if (!activeViduTaskId) return;
+  try {
+    const resp = await fetch("/api/vidu/poll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: ($("viduKey").value || "").trim() || undefined,
+        task_id: activeViduTaskId,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || data.detail || `HTTP ${resp.status}`);
+    const st = String(data.state || "").toLowerCase();
+    if (st === "success" || st === "succeeded") {
+      if (viduPollTimer) { clearInterval(viduPollTimer); viduPollTimer = null; }
+      const url = data.creations && data.creations[0] && data.creations[0].url;
+      $("viduOut").textContent = url ? `Clip prêt : ${url}` : `Clip terminé (${data.state}).`;
+      setStatus("Clip Vidu généré avec succès.", "ok");
+    } else if (st === "failed" || st === "cancelled" || st === "canceled") {
+      if (viduPollTimer) { clearInterval(viduPollTimer); viduPollTimer = null; }
+      $("viduOut").textContent = `Échec Vidu (${data.state}${data.err_code ? `: ${data.err_code}` : ""}).`;
+      setStatus(`Tâche Vidu terminée en erreur (${data.state}).`, "err");
+    } else {
+      $("viduOut").textContent = `Tâche ${activeViduTaskId} : ${data.state}...`;
+    }
+  } catch (err) {
+    $("viduOut").textContent = `Erreur statut Vidu : ${err && err.message ? err.message : err}`;
+  }
+}
+
 function wireUi() {
   $("checkBtn").addEventListener("click", checkPod);
   $("photoBtn").addEventListener("click", () => $("photoFile").click());
@@ -653,6 +735,8 @@ function wireUi() {
   });
   $("rentBtn").addEventListener("click", rentRunpodPod);
   $("terminatePodBtn").addEventListener("click", terminateRunpodPod);
+  $("viduGenBtn").addEventListener("click", generateViduClip);
+  $("viduPollBtn").addEventListener("click", pollViduClip);
   refreshRentalQuote();
   refreshEngineInfo();
   refreshReadiness();
