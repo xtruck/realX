@@ -10,6 +10,7 @@ datas = collect_data_files("realx.web")
 datas += [
     (str(repo_root / "scripts" / "windows" / "realX-app.ps1"), "."),
     (str(repo_root / "scripts" / "windows" / "realX-app.cmd"), "."),
+    (str(repo_root / "scripts" / "windows" / "Register-realX-Camera.cmd"), "."),
 ]
 
 binaries = []
@@ -31,6 +32,7 @@ a = Analysis(
         "realx.server",
         "realx.vcam",
         "realx.vidu",
+        "realx.ws",
         "realx.safety.facemesh_consent",
     ],
     hookspath=[],

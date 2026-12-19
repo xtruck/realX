@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Build a standalone Windows portable package (dist\realx + dist\realX-windows-x64.zip)
-  and optional Inno Setup installer (dist\realX-Setup-0.1.0.exe).
+  and optional Inno Setup installer (dist\realX-Setup-0.2.0.exe).
 #>
 [CmdletBinding()]
 param(
@@ -56,6 +56,7 @@ if (-not (Test-Path $distExe)) { throw "Expected $distExe was not created" }
 # Place launcher scripts at the root of dist\realx right next to realx.exe (PyInstaller 6 puts datas under _internal\)
 Copy-Item (Join-Path $PSScriptRoot 'realX-app.ps1') $distDir -Force
 Copy-Item (Join-Path $PSScriptRoot 'realX-app.cmd') $distDir -Force
+Copy-Item (Join-Path $PSScriptRoot 'Register-realX-Camera.cmd') $distDir -Force
 
 Write-Host '==> [4/4] Smoke-testing packaged realx.exe...'
 & $distExe --version

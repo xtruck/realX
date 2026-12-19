@@ -1,8 +1,15 @@
 @echo off
 setlocal
-set "REG_EXE=%~dp0..\..\native\vcam_mf\build\Release\realx_vcam_register.exe"
-if not exist "%REG_EXE%" (
-  echo [realX] Erreur: "%REG_EXE%" introuvable.
+set "REG_EXE="
+if exist "%~dp0_internal\vcam_mf\realx_vcam_register.exe" (
+  set "REG_EXE=%~dp0_internal\vcam_mf\realx_vcam_register.exe"
+) else if exist "%~dp0vcam_mf\realx_vcam_register.exe" (
+  set "REG_EXE=%~dp0vcam_mf\realx_vcam_register.exe"
+) else if exist "%~dp0..\..\native\vcam_mf\build\Release\realx_vcam_register.exe" (
+  set "REG_EXE=%~dp0..\..\native\vcam_mf\build\Release\realx_vcam_register.exe"
+)
+if not defined REG_EXE (
+  echo [realX] Erreur: realx_vcam_register.exe introuvable.
   pause
   exit /b 1
 )
