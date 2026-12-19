@@ -103,3 +103,13 @@ def test_a_reader_receives_whole_pictures_over_the_pipe_and_a_second_owner_is_re
     finally:
         backend.close()
     assert backend.connected() is None
+
+
+def test_diagnose_vcam_returns_safe_structure():
+    doc = mfcam.diagnose_vcam()
+    assert doc["platform"] == sys.platform
+    assert isinstance(doc["win11_mf_supported"], bool)
+    assert isinstance(doc["pyvirtualcam_installed"], bool)
+    assert isinstance(doc["mfcam_helper_found"], bool)
+    assert doc["mfcam_probe"] is None or isinstance(doc["mfcam_probe"], dict)
+

@@ -68,8 +68,8 @@
 
   #wrap { position: relative; border-radius: var(--radius-lg); background: #000; overflow: hidden; box-shadow: 0 28px 60px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--border-subtle); margin-bottom: 14px; }
   #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 62vh; background: radial-gradient(circle at center, #0e162b 0%, #04060b 78%); overflow: hidden; }
-  #stage.mirror #remoteVideo, #stage.mirror #fallbackImg { transform: scaleX(-1); }
-  #remoteVideo, #fallbackImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+  #stage.mirror #remoteVideo, #stage.mirror #fallbackImg, #stage.mirror #stabilizedOut { transform: scaleX(-1); }
+  #remoteVideo, #fallbackImg, #stabilizedOut { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
   #localCam { position: absolute; right: 14px; top: 14px; width: 184px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.28); background: #111; z-index: 4; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5); }
   #badge { position: absolute; right: 14px; bottom: 14px; background: rgba(10, 13, 20, 0.88); color: #fff; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16); z-index: 6; }
   #livePill { position: absolute; left: 14px; top: 14px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; padding: 5px 11px; border-radius: 999px; z-index: 6; letter-spacing: 0.06em; }
@@ -140,14 +140,17 @@
     <nav>
       <a class="nav-btn" href="/">💻 Studio Local</a>
       <a class="nav-btn" href="/facemesh-gpu">⚡ Studio Hybride GPU</a>
+      <a class="nav-btn" href="/app">✨ Portail Client</a>
       <button id="pipBtn" class="nav-btn" type="button" aria-pressed="true">📷 Vignette Cam</button>
       <button id="mirrorBtn" class="nav-btn" type="button" aria-pressed="false">🪞 Miroir</button>
+      <button id="stabilizeBtn" class="nav-btn" type="button" aria-pressed="false" title="Lissage temporel adaptatif anti-scintillement (WebGL2)">✨ Stabilisation</button>
       <button id="stageOnlyBtn" class="nav-btn" type="button" aria-pressed="false">📡 Scène OBS propre</button>
       <button id="vcamBtn" class="nav-btn" type="button" aria-pressed="false" title="Envoyer l'image GPU vers la caméra virtuelle pour Zoom, Meet, Teams, WhatsApp ou OBS.">🎥 Caméra virtuelle (Zoom/Meet)</button>
       <select id="vcamBackend" class="nav-btn" aria-label="Pilote caméra virtuelle" style="width:auto;">
         <option value="pyvirtualcam" selected>OBS (Web/Zoom)</option>
         <option value="mfcam">Media Foundation (WhatsApp Store)</option>
       </select>
+      <span id="vcamState" class="tag" hidden></span>
     </nav>
   </header>
 
@@ -155,6 +158,7 @@
     <div id="stage">
       <video id="remoteVideo" autoplay playsinline muted aria-label="Sortie vidéo neuronale Cloud GPU"></video>
       <img id="fallbackImg" alt="Image de sortie Cloud GPU" hidden>
+      <canvas id="stabilizedOut" aria-label="Sortie stabilisée" hidden></canvas>
       <video id="localCam" autoplay playsinline muted aria-label="Aperçu webcam locale"></video>
       <div id="livePill" hidden>EN DIRECT CLOUD</div>
       <div id="badge" hidden>Virtual face : flux Cloud GPU en direct</div>
@@ -281,6 +285,15 @@
           <option value="none">Résolution native du modèle</option>
         </select>
       </label>
+      <label class="field">Mode créatif en direct
+        <select id="creativeMode">
+          <option value="character" selected>Character Swap (Visage & personnage)</option>
+          <option value="tryon">Virtual Try-On (Tenue / vêtements)</option>
+          <option value="local">Local Editing (Retouche ciblée)</option>
+          <option value="style">Style Transfer (Anime / Peinture / Cyberpunk)</option>
+          <option value="background">Background Swap (Arrière-plan)</option>
+        </select>
+      </label>
       <label class="field">Prompt optionnel vêtements / coiffure / style (EditaLive)
         <input id="stylePrompt" type="text" maxlength="300" placeholder="Garder exactement le visage, la coiffure et la tenue de la photo">
       </label>
@@ -309,6 +322,7 @@
       </label>
       <div class="row">
         <button id="startBtn" class="btn-primary" type="button">🚀 Lancer le flux GPU en direct</button>
+        <button id="hotSwapBtn" type="button" disabled>⚡ Changer photo en direct</button>
         <button id="stopBtn" class="btn-danger" type="button" disabled>Arrêter et effacer le GPU</button>
       </div>
     </section>

@@ -589,6 +589,7 @@
     <nav class="studio-nav">
       <a class="nav-link" href="/facemesh-gpu" title="Studio unifié Local + GPU loué (mode Auto)">⚡ Studio Hybride GPU</a>
       <a class="nav-link" href="/cloud" title="Se connecter à un GPU Cloud loué (RTX 4090 / H100) ou Vidu API">☁️ Cloud GPU &amp; Vidu</a>
+      <a class="nav-link" href="/app" title="Portail client SaaS avec comptes et crédits unifiés">✨ Portail Client</a>
       <button id="stageOnlyBtn" class="nav-link" type="button" aria-pressed="false" title="Masquer les contrôles pour capture OBS / Zoom / Meet (Échap pour revenir)">📡 Scène OBS propre</button>
     </nav>
   </header>
@@ -674,6 +675,7 @@
           <option value="pyvirtualcam" selected>OBS Virtual Camera (Zoom/Meet/Web)</option>
           <option value="mfcam">Windows Media Foundation (WhatsApp Store)</option>
         </select>
+        <span id="vcamState" class="tag" hidden></span>
       </div>
       <input id="photoFile" type="file" accept="image/*" hidden>
       

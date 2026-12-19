@@ -134,3 +134,38 @@ export function evaluateCloudReadiness({ podUrlValid = false, podChecked = false
   return { stepConnect, stepPhoto, stepConsent, readyToStart, nextHint };
 }
 
+export const CREATIVE_MODES = {
+  character: { id: "character", label: "Character Swap", placeholder: "Garder exactement le visage, la coiffure et les expressions" },
+  tryon: { id: "tryon", label: "Virtual Try-On", placeholder: "ex. veste en cuir noire, chemise blanche" },
+  local: { id: "local", label: "Local Editing", placeholder: "ex. ajouter des lunettes de soleil, cheveux bleus" },
+  style: { id: "style", label: "Style Transfer", placeholder: "ex. anime, peinture à l'huile, cyberpunk" },
+  background: { id: "background", label: "Background Swap", placeholder: "ex. bureau lumineux moderne, studio cinéma" },
+};
+
+/** Builds a bounded (<= 300 chars) live prompt for the selected creative mode. */
+export function buildCreativePrompt(mode = "character", userText = "") {
+  const clean = String(userText || "").trim();
+  const kind = Object.prototype.hasOwnProperty.call(CREATIVE_MODES, mode) ? mode : "character";
+  let out = "";
+  if (kind === "character") {
+    out = clean
+      ? `Substitute the person with the reference character, keeping pose, movement and expressions. ${clean}`
+      : "Substitute the person with the reference character, keeping pose, movement and expressions.";
+  } else if (kind === "tryon") {
+    out = clean
+      ? `Keep the person's identity, pose and expressions; change outfit to: ${clean}`
+      : "Keep the person's identity, pose and expressions; wear the reference outfit.";
+  } else if (kind === "local") {
+    out = clean || "Keep the scene and person natural with clean lighting.";
+  } else if (kind === "style") {
+    out = clean
+      ? `Render the live scene in style: ${clean}, keeping identity and motion.`
+      : "Render the live scene in cinematic style, keeping identity and motion.";
+  } else if (kind === "background") {
+    out = clean
+      ? `Keep the person unchanged; replace the background with: ${clean}`
+      : "Keep the person unchanged; replace the background cleanly.";
+  }
+  return out.slice(0, 300);
+}
+

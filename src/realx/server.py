@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import socket
+import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,7 +26,9 @@ from realx import __version__
 from realx import cloud_rental
 from realx import hardware
 from realx import log as rlog
+from realx import mfcam
 from realx import vidu
+from realx import ws
 from realx.models import BLOCKED, MANIFEST, ModelError, ensure_model
 from realx.safety.consent import ConsentError
 from realx.safety.facemesh_consent import FaceMeshConsent
@@ -36,6 +39,9 @@ log = rlog.get_logger("server")
 MAX_JSON = 4096
 MAX_VIDU_JSON = 6 * 1024 * 1024  # base64 reference image + generation metadata for /api/vidu/generate
 MAX_FRAME = 3 * 1024 * 1024  # one JPEG picture for the virtual camera
+RAW_FRAME_MAGIC = b"RXRF"
+RAW_FRAME_HEADER = struct.Struct("<4sHHBBI")  # magic, width, height, fmt(1=RGBA,2=JPEG), flags, seq
+MAX_WS_VCAM_FRAME = 1280 * 720 * 4 + 16
 VCAM_MAX_SIDE = 4096  # checked in the JPEG header, before decoding, so a tiny file cannot claim a huge picture
 MAX_CONNECTIONS = 16
 SOCKET_TIMEOUT = 15.0
@@ -236,6 +242,31 @@ class Engine:
         if bgr is None:
             raise ValueError("the JPEG could not be decoded")
         cam.offer(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+    def vcam_raw_frame(self, payload: bytes) -> None:
+        cam = self._vcam
+        if cam is None:
+            raise VcamNotRunning("the virtual camera is not running")
+        if len(payload) < RAW_FRAME_HEADER.size:
+            raise ValueError("raw frame header too short")
+        magic, width, height, fmt, _flags, _seq = RAW_FRAME_HEADER.unpack(payload[: RAW_FRAME_HEADER.size])
+        if magic != RAW_FRAME_MAGIC:
+            raise ValueError("invalid raw frame magic")
+        if not (16 <= width <= 1920 and 16 <= height <= 1080):
+            raise ValueError("raw frame dimensions out of range")
+        body = payload[RAW_FRAME_HEADER.size :]
+        if fmt == 1:
+            expected = width * height * 4
+            if len(body) != expected:
+                raise ValueError("raw RGBA payload size mismatch")
+            import numpy as np
+
+            rgb = np.frombuffer(body, np.uint8).reshape(height, width, 4)[:, :, :3].copy()
+            cam.offer(rgb)
+        elif fmt == 2:
+            self.vcam_frame(body)
+        else:
+            raise ValueError("unsupported raw frame format")
 
 
 class _BoundedServer(ThreadingHTTPServer):
@@ -484,7 +515,7 @@ def make_handler(engine: Engine, port_getter, token: str):
             if source is None:
                 return self._deny(401, "access token required")
             path = urlparse(self.path).path
-            if source == "query" and path in ("/", "/facemesh", "/facemesh-gpu", "/cloud"):
+            if source == "query" and path in ("/", "/facemesh", "/facemesh-gpu", "/cloud", "/app"):
                 return self._adopt_token(path)
             if path in ("/", "/facemesh"):
                 self._static(
@@ -520,6 +551,18 @@ def make_handler(engine: Engine, port_getter, token: str):
                 )
             elif path == "/cloud.bundle.js":
                 self._static("cloud.bundle.js", "text/javascript; charset=utf-8")
+            elif path == "/app":
+                self._static(
+                    "app.html",
+                    "text/html; charset=utf-8",
+                    (
+                        ("Content-Security-Policy", cloud_csp()),
+                        ("Permissions-Policy", PERMISSIONS),
+                        ("X-Frame-Options", "SAMEORIGIN"),
+                    ),
+                )
+            elif path == "/app.bundle.js":
+                self._static("app.bundle.js", "text/javascript; charset=utf-8")
             elif path.startswith("/mp/wasm/"):
                 self._mp_wasm(path[len("/mp/wasm/") :])
             elif path.startswith("/mp/models/"):
@@ -534,6 +577,10 @@ def make_handler(engine: Engine, port_getter, token: str):
                 self._json(facemesh_consent.terms())
             elif path == "/api/vcam/status":
                 self._json(engine.vcam_status())
+            elif path == "/api/vcam/diagnose":
+                self._json({"status": engine.vcam_status(), "diagnose": mfcam.diagnose_vcam()})
+            elif path == "/ws/vcam":
+                self._ws_vcam()
             elif path == "/api/cloud/catalog":
                 self._json(cloud_rental.catalog_doc())
             elif path == "/api/vidu/status":
@@ -550,6 +597,33 @@ def make_handler(engine: Engine, port_getter, token: str):
                 )
             else:
                 self._deny(404, "not found")
+
+        def _ws_vcam(self) -> None:
+            upgrade = (self.headers.get("Upgrade") or "").strip().lower()
+            key = self.headers.get("Sec-WebSocket-Key")
+            if upgrade != "websocket" or not ws.valid_client_key(key):
+                return self._deny(400, "invalid websocket upgrade")
+            assert key is not None
+            self.send_response(101, "Switching Protocols")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", ws.accept_key(key))
+            self.end_headers()
+            self.close_connection = True
+            conn = ws.Connection(self.connection, max_payload=MAX_WS_VCAM_FRAME, allow_binary=True)
+            try:
+                while not conn.closed and not engine.stopped:
+                    for opcode, data in conn.poll_messages(timeout=0.5):
+                        if opcode == ws.OP_BINARY:
+                            engine.vcam_raw_frame(data)
+            except VcamNotRunning:
+                conn.send_close(4009)
+            except ValueError:
+                conn.send_close(1003)
+            except ws.WebSocketError as exc:
+                conn.send_close(exc.code)
+            except OSError:
+                pass
 
         def _adopt_token(self, path: str) -> None:
             rest = {k: v for k, v in parse_qs(urlparse(self.path).query).items() if k != "token"}

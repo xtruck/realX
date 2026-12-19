@@ -18,7 +18,7 @@ GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENT_PAYLOAD = 1024
 MAX_CONTROL_PAYLOAD = 125  # RFC 6455 5.5: ping, pong and close frames carry at most this much
 
-OP_TEXT, OP_CLOSE, OP_PING, OP_PONG = 0x1, 0x8, 0x9, 0xA
+OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG = 0x1, 0x2, 0x8, 0x9, 0xA
 
 
 class WebSocketError(ValueError):
@@ -98,9 +98,10 @@ def _unmask(mask: bytes, data: bytes) -> bytes:
 class Connection:
     """One upgraded socket. `send_text` may be called from one thread only."""
 
-    def __init__(self, sock: socket.socket, max_payload: int = MAX_CLIENT_PAYLOAD) -> None:
+    def __init__(self, sock: socket.socket, max_payload: int = MAX_CLIENT_PAYLOAD, allow_binary: bool = False) -> None:
         self.sock = sock
         self.max_payload = max_payload
+        self.allow_binary = allow_binary
         self._inbuf = b""
         self.closed = False
         self.frames = 0  # every frame the client sent, of any kind, for rate limiting
@@ -137,15 +138,12 @@ class Connection:
                 return
             got += len(chunk)
 
-    def poll(self, timeout: float = 0.0) -> list[str]:
-        """Handle whatever the client has sent and return its text messages.
-
-        Waits up to `timeout` seconds for the first bytes, then takes only what is already there. Raises
-        WebSocketError on a malformed frame. Returns after a bounded amount of reading, so a flooding client
-        cannot keep the caller from checking its rate limit.
-        """
-        texts: list[str] = []
+    def poll_messages(self, timeout: float = 0.0) -> list[tuple[int, bytes]]:
+        """Handle whatever the client has sent and return (opcode, payload) messages."""
+        messages: list[tuple[int, bytes]] = []
         wait = timeout
+        chunk_size = 65536 if self.max_payload > 4096 else 4096
+        allowed = (OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG) if self.allow_binary else (OP_TEXT, OP_CLOSE, OP_PING, OP_PONG)
         for _ in range(16):
             if self.closed:
                 break
@@ -153,7 +151,7 @@ class Connection:
             wait = 0.0
             if not ready:
                 break
-            chunk = self.sock.recv(4096)
+            chunk = self.sock.recv(chunk_size)
             if not chunk:
                 self.closed = True
                 break
@@ -164,8 +162,7 @@ class Connection:
                 opcode, data, used = frame
                 self._inbuf = self._inbuf[used:]
                 self.frames += 1
-                if opcode not in (OP_TEXT, OP_CLOSE, OP_PING, OP_PONG):
-                    # binary, stray continuation, reserved: this stream only ever carries text
+                if opcode not in allowed:
                     raise WebSocketError("unsupported frame type", code=1003)
                 if opcode == OP_CLOSE:
                     try:
@@ -173,12 +170,25 @@ class Connection:
                     except OSError:
                         pass
                     self.closed = True
-                    return texts
+                    return messages
                 if opcode == OP_PING:
                     self.sock.sendall(encode_frame(OP_PONG, data))
-                elif opcode == OP_TEXT:
-                    try:
-                        texts.append(data.decode("utf-8"))
-                    except UnicodeDecodeError:
-                        raise WebSocketError("text frame is not valid UTF-8", code=1007) from None
+                elif opcode in (OP_TEXT, OP_BINARY):
+                    messages.append((opcode, data))
+        return messages
+
+    def poll(self, timeout: float = 0.0) -> list[str]:
+        """Handle whatever the client has sent and return its text messages.
+
+        Waits up to `timeout` seconds for the first bytes, then takes only what is already there. Raises
+        WebSocketError on a malformed frame. Returns after a bounded amount of reading, so a flooding client
+        cannot keep the caller from checking its rate limit.
+        """
+        texts: list[str] = []
+        for opcode, data in self.poll_messages(timeout=timeout):
+            if opcode == OP_TEXT:
+                try:
+                    texts.append(data.decode("utf-8"))
+                except UnicodeDecodeError:
+                    raise WebSocketError("text frame is not valid UTF-8", code=1007) from None
         return texts

@@ -3,13 +3,15 @@ import { openCameraStream } from "../camera.js";
 import { ConsentClient, sha256Hex } from "../facemesh/consent.js";
 import { labelProblem, readLabel } from "../facemesh/guard.js";
 import { VcamSink, explainVcam } from "../facemesh/vcam.js";
-import { buildIceServers, buildPodBootstrapCommand, estimateGpuCost, evaluateCloudReadiness, normalizePodUrl, podWsUrl, resolveStreamMode, validateCloudConsent } from "./protocol.js";
+import { buildCreativePrompt, buildIceServers, buildPodBootstrapCommand, CREATIVE_MODES, estimateGpuCost, evaluateCloudReadiness, normalizePodUrl, podWsUrl, resolveStreamMode, validateCloudConsent } from "./protocol.js";
+import { createCloudStabilizer, createFrameFreezeMonitor } from "./stabilizer.js";
 
 const $ = (id) => document.getElementById(id);
 
 const localVideo = $("localCam");
 const remoteVideo = $("remoteVideo");
 const fallbackImg = $("fallbackImg");
+const stabilizedCanvas = $("stabilizedOut");
 const badge = $("badge");
 
 let localStream = null;
@@ -31,9 +33,17 @@ let podChecked = false;
 let activePodId = "";
 let activeViduTaskId = "";
 let viduPollTimer = null;
+let stabilizeEnabled = false;
+let stabilizer = null;
+let stabilizeRaf = null;
+let freezeMonitor = null;
+let detachVideoFreeze = null;
 // Virtual camera for Zoom/Meet/Teams/WhatsApp/OBS: off until the user starts it. Only the finished GPU picture goes in,
 // and only while the stream is live and the label guard passes (the same gates that decide what is visible on screen).
-const vcam = new VcamSink({ onStop: (why) => { endVcamPump(); syncVcamButton(); setStatus(`Virtual camera off: ${why}.`, "err"); } });
+const vcam = new VcamSink({
+  onStop: (why) => { endVcamPump(); syncVcamButton(); setStatus(`Virtual camera off: ${why}.`, "err"); },
+  onStatus: (s) => renderVcamState(s),
+});
 
 const probe = (window.__cloud = {
   state: "idle",
@@ -88,15 +98,28 @@ async function podFetch(path, options = {}) {
 // The element showing the live GPU picture, or null when nothing may leave the page.
 function outputElement() {
   if (!streamActive || probe.label) return null;
+  if (stabilizeEnabled && stabilizedCanvas && !stabilizedCanvas.hidden && stabilizedCanvas.width > 0) return stabilizedCanvas;
   if (!remoteVideo.hidden && remoteVideo.srcObject) return remoteVideo;
   if (!fallbackImg.hidden && fallbackImg.src) return fallbackImg;
   return null;
+}
+
+function renderVcamState(s) {
+  const el = $("vcamState");
+  if (!el) return;
+  if (!vcam.active || !s || s.state !== "running") { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false;
+  const n = Number(s.sent || 0);
+  if (s.app_connected === true) el.textContent = `● App connectée (${n})`;
+  else if (s.app_connected === false) el.textContent = "● En attente d'une app";
+  else el.textContent = `● Actif (${n})`;
 }
 
 function syncVcamButton() {
   const on = vcam.active;
   $("vcamBtn").setAttribute("aria-pressed", String(on));
   $("vcamBtn").textContent = on ? "🎥 Caméra virtuelle : ACTIVE" : "🎥 Caméra virtuelle (Zoom/Meet)";
+  if (!on) renderVcamState(null);
 }
 
 function endVcamPump() {
@@ -117,7 +140,7 @@ async function toggleVcam() {
   const r = await vcam.start({ backend }).catch(() => ({ ok: false, error: "unreachable" }));
   $("vcamBtn").disabled = false;
   syncVcamButton();
-  if (!r.ok) { setStatus(explainVcam(r.error), "err"); return; }
+  if (!r.ok) { setStatus(explainVcam(r.error, backend), "err"); return; }
   vcamPump = setInterval(() => {
     const el = outputElement();
     if (el) vcam.pushSource(el);
@@ -228,14 +251,18 @@ async function startWssBinaryStream() {
     sock.binaryType = "blob";
     let prevUrl = "";
     let authed = false;
-    let inFlight = false;
+    let inFlight = 0;
+    let lastSendAt = 0;
+    const MAX_IN_FLIGHT = 2;
     const scratch = document.createElement("canvas");
     const sctx = scratch.getContext("2d");
 
     const sendNextFrame = () => {
       if (!wsLoopActive || !streamActive || !authed || sock.readyState !== WebSocket.OPEN) return;
-      if (inFlight || sock.bufferedAmount > 512 * 1024) {
-        setTimeout(sendNextFrame, 25);
+      const now = performance.now();
+      if (inFlight >= MAX_IN_FLIGHT && now - lastSendAt >= 2000) inFlight = 0;
+      if (inFlight >= MAX_IN_FLIGHT || sock.bufferedAmount > 512 * 1024) {
+        setTimeout(sendNextFrame, 20);
         return;
       }
       if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
@@ -244,12 +271,13 @@ async function startWssBinaryStream() {
         scratch.width = Math.min(maxW, localVideo.videoWidth);
         scratch.height = Math.round(scratch.width * (localVideo.videoHeight / localVideo.videoWidth));
         sctx.drawImage(localVideo, 0, 0, scratch.width, scratch.height);
-        inFlight = true;
+        inFlight += 1;
+        lastSendAt = now;
         scratch.toBlob((blob) => {
           if (blob && wsLoopActive && sock.readyState === WebSocket.OPEN) {
             sock.send(blob);
           } else {
-            inFlight = false;
+            inFlight = Math.max(0, inFlight - 1);
           }
         }, "image/jpeg", jpegQ);
       } else {
@@ -272,12 +300,20 @@ async function startWssBinaryStream() {
             setStatus("Live H100 WSS 4K stream active! Click Clean OBS Stage to capture into OBS Virtual Camera.", "ok");
             resolve();
             sendNextFrame();
+          } else if (msg.type === "config_ack") {
+            if (msg.health) renderHealth(msg.health);
+            showToast(`Réglages appliqués en direct (${msg.health?.resolution?.toUpperCase() || ""})`);
+          } else if (msg.type === "reference_ack") {
+            showToast("Photo de référence changée en direct !");
+          } else if (msg.type === "control_error") {
+            setStatus(`Contrôle en direct refusé : ${msg.detail || "erreur"}`, "err");
           }
         } catch { /* ignore malformed control frame */ }
         return;
       }
       if (ev.data instanceof Blob) {
-        inFlight = false;
+        inFlight = Math.max(0, inFlight - 1);
+        if (freezeMonitor) freezeMonitor.recordFrame();
         const url = URL.createObjectURL(ev.data);
         fallbackImg.src = url;
         if (prevUrl) URL.revokeObjectURL(prevUrl);
@@ -408,7 +444,8 @@ async function startStream() {
     const engine = $("engineSelect").value;
     const resolution = $("resSelect").value;
     const upscaler = $("upscalerSelect").value;
-    const prompt = ($("stylePrompt").value || "").trim();
+    const modeKind = $("creativeMode") ? $("creativeMode").value : "character";
+    const prompt = buildCreativePrompt(modeKind, $("stylePrompt").value || "");
     const cfgResp = await podFetch("/api/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -432,12 +469,23 @@ async function startStream() {
     badge.hidden = false;
     $("livePill").hidden = false;
     $("stopBtn").disabled = false;
+    if ($("hotSwapBtn")) $("hotSwapBtn").disabled = false;
+
+    freezeMonitor = createFrameFreezeMonitor({
+      freezeThresholdMs: 1200,
+      onFreezeChange: (isFrozen) => {
+        probe.frozen = isFrozen;
+        if (isFrozen && streamActive) showToast("Flux GPU ralenti / figé...");
+      },
+    });
+    detachVideoFreeze = freezeMonitor.attachVideo(remoteVideo);
 
     const preferred = $("transportSelect") ? $("transportSelect").value : "auto";
     const mode = resolveStreamMode(updatedHealth, activePodUrl, preferred);
     if (mode === "webrtc") await startWebRtc(stream, updatedHealth);
     else if (mode === "wss") await startWssBinaryStream();
     else await startHttpFrameBridge();
+    if (stabilizeEnabled) startStabilizeLoop();
     startTimers();
     showToast(`H100 Live Stream active (${resolution.toUpperCase()} via ${mode.toUpperCase()})`);
   } catch (err) {
@@ -457,6 +505,11 @@ async function stopStream(reason = "Session arrêtée : connexion fermée, VRAM 
   httpLoopActive = false;
   wsLoopActive = false;
   stopTimers();
+  stopStabilizeLoop();
+  if (detachVideoFreeze) { detachVideoFreeze(); detachVideoFreeze = null; }
+  if (freezeMonitor) { freezeMonitor.stop(); freezeMonitor = null; }
+  probe.frozen = false;
+  if ($("hotSwapBtn")) $("hotSwapBtn").disabled = true;
   if (ws) {
     try { ws.close(1000, "User stopped"); } catch { /* already closed */ }
     ws = null;
@@ -741,22 +794,44 @@ function wireUi() {
   refreshEngineInfo();
   refreshReadiness();
   $("startBtn").addEventListener("click", startStream);
+  if ($("hotSwapBtn")) $("hotSwapBtn").addEventListener("click", hotSwapReference);
+  if ($("stabilizeBtn")) {
+    $("stabilizeBtn").addEventListener("click", (e) => {
+      stabilizeEnabled = !stabilizeEnabled;
+      e.currentTarget.setAttribute("aria-pressed", String(stabilizeEnabled));
+      if (stabilizeEnabled && streamActive) startStabilizeLoop();
+      else stopStabilizeLoop();
+    });
+  }
+  if ($("creativeMode")) {
+    $("creativeMode").addEventListener("change", () => {
+      const info = CREATIVE_MODES[$("creativeMode").value];
+      if (info && $("stylePrompt")) $("stylePrompt").placeholder = info.placeholder;
+    });
+  }
   $("vcamBtn").addEventListener("click", toggleVcam);
   $("stopBtn").addEventListener("click", () => stopStream());
   $("applyCfgBtn").addEventListener("click", async () => {
+    const modeKind = $("creativeMode") ? $("creativeMode").value : "character";
+    const prompt = buildCreativePrompt(modeKind, $("stylePrompt").value || "");
+    const payload = {
+      engine: $("engineSelect").value,
+      resolution: $("resSelect").value,
+      upscaler: $("upscalerSelect").value,
+      prompt,
+    };
     try {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "config", ...payload }));
+        return;
+      }
       const resp = await podFetch("/api/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          engine: $("engineSelect").value,
-          resolution: $("resSelect").value,
-          upscaler: $("upscalerSelect").value,
-          prompt: ($("stylePrompt").value || "").trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       renderHealth(await resp.json());
-      showToast(`Applied ${$("engineSelect").value} @ ${$("resSelect").value.toUpperCase()}`);
+      showToast(`Applied ${payload.engine} @ ${payload.resolution.toUpperCase()}`);
     } catch (err) {
       setStatus(`Config update failed: ${err && err.message ? err.message : err}`, "err");
     }
@@ -779,6 +854,59 @@ function wireUi() {
     stopStream();
     if (localStream) localStream.getTracks().forEach((t) => t.stop());
   });
+}
+
+function stopStabilizeLoop() {
+  if (stabilizeRaf !== null) { cancelAnimationFrame(stabilizeRaf); stabilizeRaf = null; }
+  if (stabilizer) { stabilizer.dispose(); stabilizer = null; }
+  if (stabilizedCanvas) stabilizedCanvas.hidden = true;
+}
+
+function startStabilizeLoop() {
+  stopStabilizeLoop();
+  if (!stabilizeEnabled || !streamActive || !stabilizedCanvas) return;
+  stabilizer = createCloudStabilizer(stabilizedCanvas);
+  stabilizedCanvas.hidden = false;
+  const tick = () => {
+    if (!stabilizeEnabled || !streamActive || !stabilizer) return;
+    const src = !remoteVideo.hidden && remoteVideo.srcObject ? remoteVideo : (!fallbackImg.hidden && fallbackImg.src ? fallbackImg : null);
+    if (src) stabilizer.draw(src);
+    stabilizeRaf = requestAnimationFrame(tick);
+  };
+  stabilizeRaf = requestAnimationFrame(tick);
+}
+
+async function hotSwapReference() {
+  if (!streamActive || !selectedFile || !selectedSha) return;
+  const check = validateCloudConsent(selectedSha, $("consentPhoto").checked, $("consentCloud").checked);
+  if (!check.ok) { setStatus(check.reason, "err"); return; }
+  const modeKind = $("creativeMode") ? $("creativeMode").value : "character";
+  const prompt = buildCreativePrompt(modeKind, $("stylePrompt").value || "");
+  if ($("hotSwapBtn")) $("hotSwapBtn").disabled = true;
+  try {
+    await consent.issue(selectedSha, Number($("consentHours").value || 2), true);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      const dataUri = await fileToDataUri(selectedFile);
+      ws.send(JSON.stringify({
+        type: "switch_reference",
+        image_data_uri: dataUri,
+        consent_sha256: selectedSha,
+        prompt,
+      }));
+      setStatus("Changement de photo envoyé en direct sur le flux WSS...", "ok");
+    } else {
+      const fd = new FormData();
+      fd.append("file", selectedFile);
+      fd.append("prompt", prompt);
+      fd.append("consent_sha256", selectedSha);
+      await podFetch("/api/reference", { method: "POST", body: fd });
+      showToast("Photo changée en direct !");
+    }
+  } catch (err) {
+    setStatus(`Échec du changement en direct : ${err && err.message ? err.message : err}`, "err");
+  } finally {
+    if ($("hotSwapBtn")) $("hotSwapBtn").disabled = !streamActive;
+  }
 }
 
 wireUi();

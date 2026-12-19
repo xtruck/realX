@@ -20,10 +20,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from typing import Any
 
@@ -59,6 +61,24 @@ BITRATE_KBPS: dict[str, int] = {
     "1080p": 12000,
     "4k": 28000,
 }
+
+_DATA_URI_RE = re.compile(r"^data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
+
+
+def _decode_reference_data_uri(data_uri: str) -> bytes:
+    if not isinstance(data_uri, str):
+        raise ValueError("image_data_uri must be a data:image/...;base64,... string")
+    m = _DATA_URI_RE.match(data_uri.strip())
+    if not m:
+        raise ValueError("image_data_uri must be a valid base64 PNG, JPEG, or WebP data URI")
+    b64_clean = re.sub(r"\s+", "", m.group(2))
+    try:
+        raw = base64.b64decode(b64_clean, validate=True)
+    except Exception as exc:
+        raise ValueError("invalid base64 image data") from exc
+    if not raw or len(raw) > MAX_REFERENCE_BYTES:
+        raise ValueError(f"reference image must be 1 byte..{MAX_REFERENCE_BYTES // (1024 * 1024)} MB")
+    return raw
 
 WS_JPEG_QUALITY: dict[str, int] = {
     "720p": 74,
@@ -267,6 +287,39 @@ def create_app(
                     msg = await ws.receive()
                     if msg.get("type") == "websocket.disconnect":
                         break
+                    text = msg.get("text")
+                    if text is not None:
+                        if len(text) > 22 * 1024 * 1024:
+                            await ws.send_text(json.dumps({"type": "control_error", "detail": "control message too large"}))
+                            continue
+                        try:
+                            ctrl = json.loads(text)
+                            if not isinstance(ctrl, dict):
+                                raise ValueError("control message must be a JSON object")
+                            ctype = ctrl.get("type")
+                            if ctype == "config":
+                                pipeline.configure(
+                                    engine=ctrl.get("engine"),
+                                    resolution=ctrl.get("resolution"),
+                                    upscaler=ctrl.get("upscaler"),
+                                    prompt=ctrl.get("prompt"),
+                                )
+                                await ws.send_text(json.dumps({"type": "config_ack", "ok": True, "health": pipeline.health()}))
+                            elif ctype == "switch_reference":
+                                raw_img = _decode_reference_data_uri(ctrl.get("image_data_uri", ""))
+                                res = pipeline.set_reference_bytes(
+                                    raw_img,
+                                    prompt=str(ctrl.get("prompt") or ""),
+                                    expected_sha256=str(ctrl.get("consent_sha256") or ""),
+                                )
+                                await ws.send_text(json.dumps({"type": "reference_ack", "ok": True, **res}))
+                            else:
+                                raise ValueError(f"unknown control type: {ctype}")
+                        except ValueError as exc:
+                            await ws.send_text(json.dumps({"type": "control_error", "detail": str(exc)[:200]}))
+                        except Exception:
+                            await ws.send_text(json.dumps({"type": "control_error", "detail": "invalid control payload"}))
+                        continue
                     data = msg.get("bytes")
                     if data and len(data) <= 8 * 1024 * 1024:
                         # Latest-frame overwrite: never accumulate queue latency!

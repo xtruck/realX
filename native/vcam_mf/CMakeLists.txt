@@ -8,7 +8,7 @@ target_link_libraries(realx_vcam_mf PRIVATE mfplat mf mfuuid ole32 uuid advapi32
 
 # Switches the camera on for the current user while it runs.
 add_executable(realx_vcam_register register.cpp)
-target_link_libraries(realx_vcam_register PRIVATE mfplat mf mfsensorgroup ole32)
+target_link_libraries(realx_vcam_register PRIVATE mfplat mf mfsensorgroup ole32 advapi32)
 
 # Header check kept from the first skeleton.
 add_library(realx_vcam_reader_check STATIC reader_check.cpp)

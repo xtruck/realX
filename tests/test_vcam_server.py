@@ -229,3 +229,77 @@ def test_jpeg_header_reading():
     assert _jpeg_dims(jpeg(33, 17)) == (33, 17)
     for bad in (b"", b"\xff\xd8", b"\xff\xd8\xff", b"GIF89a", b"\xff\xd8\xff\xe0\x00\x02", b"\xff\xd8\xff\xda\x00\x02", b"\x00" * 50):
         assert _jpeg_dims(bad) is None
+
+
+def test_diagnose_route_requires_token_and_returns_report(rig):
+    srv, _ = rig
+    assert call(srv, "GET", "/api/vcam/diagnose", auth=False)[0] == 401
+    status, body = call(srv, "GET", "/api/vcam/diagnose")
+    doc = json.loads(body)
+    assert status == 200
+    assert "status" in doc and "diagnose" in doc
+
+
+def test_binary_ws_vcam_streams_marked_raw_frame_and_rejects_closed(rig):
+    import base64
+    import os
+    import socket
+    import struct
+    from realx import ws as rws
+    from realx.server import RAW_FRAME_HEADER, RAW_FRAME_MAGIC
+
+    srv, driver = rig
+    assert call(srv, "GET", "/ws/vcam", auth=False)[0] == 401
+
+    def open_ws():
+        sock = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET /ws/vcam HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{srv.port}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode("ascii")
+        sock.sendall(req)
+        resp = sock.recv(4096)
+        assert b"101 Switching Protocols" in resp
+        return sock
+
+    def send_masked_binary(sock, payload: bytes):
+        mask = b"\x12\x34\x56\x78"
+        n = len(payload)
+        if n < 126:
+            head = struct.pack("!BB", 0x80 | rws.OP_BINARY, 0x80 | n)
+        elif n < 65536:
+            head = struct.pack("!BBH", 0x80 | rws.OP_BINARY, 0x80 | 126, n)
+        else:
+            head = struct.pack("!BBQ", 0x80 | rws.OP_BINARY, 0x80 | 127, n)
+        masked = rws._unmask(mask, payload)
+        sock.sendall(head + mask + masked)
+
+    # Closed camera -> server closes with 4009
+    s_closed = open_ws()
+    try:
+        rgba = np.full((16, 32, 4), 180, np.uint8).tobytes()
+        pkt = RAW_FRAME_HEADER.pack(RAW_FRAME_MAGIC, 32, 16, 1, 0, 1) + rgba
+        send_masked_binary(s_closed, pkt)
+        reply = s_closed.recv(64)
+        assert reply[:2] == b"\x88\x02" and struct.unpack("!H", reply[2:4])[0] == 4009
+    finally:
+        s_closed.close()
+
+    # Running camera -> marked RGB frame reaches driver
+    post_json(srv, "/api/vcam/start", {"width": 32, "height": 16, "fps": 30})
+    s_live = open_ws()
+    try:
+        rgba = np.full((16, 32, 4), 180, np.uint8).tobytes()
+        pkt = RAW_FRAME_HEADER.pack(RAW_FRAME_MAGIC, 32, 16, 1, 0, 1) + rgba
+        send_masked_binary(s_live, pkt)
+        assert wait_for(lambda: driver.frames), "raw WS frame never reached driver"
+        assert driver.frames[0].shape == (16, 32, 3)
+        assert (driver.frames[0] != 180).any(), "label and watermark must mark WS frames"
+    finally:
+        s_live.close()

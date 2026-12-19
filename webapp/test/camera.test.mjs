@@ -137,7 +137,7 @@ const OWNER = [
 ];
 
 test("virtual camera names are recognised, real ones are not", () => {
-  for (const l of ["CALL ME (Windows Virtual Camera)", "CALL ME", "OBS Virtual Camera", "DirectShow Softcam", "Unity Video Capture", "ManyCam Virtual Webcam", "Snap Camera", "NDI Video", "DroidCam Source 3", "Streamlabs Virtual Webcam", "Logitech Virtual Cam"])
+  for (const l of ["CALL ME (Windows Virtual Camera)", "CALL ME", "OBS Virtual Camera", "DirectShow Softcam", "Unity Video Capture", "ManyCam Virtual Webcam", "Snap Camera", "NDI Video", "DroidCam Source 3", "Streamlabs Virtual Webcam", "Logitech Virtual Cam", "realX", "facEvo Camera", "SplitCam", "FormatBoyCam"])
     assert.equal(isVirtualLabel(l) || /unity video capture/i.test(l), true, l);
   for (const l of ["HP HD Camera (04f2:b66a)", "Integrated Camera", "Logitech C920", "FaceTime HD Camera", "Iris Webcam", "Mirror Cam", "USB2.0 HD UVC WebCam", "", null])
     assert.equal(isUnwantedLabel(l), false, String(l));

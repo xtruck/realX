@@ -291,3 +291,48 @@ def test_reference_photo_needs_a_consent_hash_and_every_frame_carries_badge_and_
     top = pipe.process_frame(frame)[:360]
     plain = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_LANCZOS4)[:360]
     assert np.abs(top.astype(int) - plain.astype(int)).mean() > 0.2, "watermark missing from the upper half of the frame"
+
+
+def test_ws_stream_live_control_config_and_hotswap_reference_with_consent():
+    import base64
+    import json
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+    from server import create_app
+
+    app = create_app(token="ws-ctrl-test-token", engine_id="loopback", resolution="720p", upscaler="lanczos")
+    ok, ref_enc = cv2.imencode(".png", np.full((64, 64, 3), (20, 140, 220), dtype=np.uint8))
+    assert ok
+    ref_raw = ref_enc.tobytes()
+    ref_sha = hashlib.sha256(ref_raw).hexdigest()
+    ref_uri = "data:image/png;base64," + base64.b64encode(ref_raw).decode("ascii")
+
+    ok2, frm_enc = cv2.imencode(".jpg", np.full((180, 320, 3), (70, 80, 90), dtype=np.uint8))
+    assert ok2
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/stream") as ws:
+            ws.send_text(json.dumps({"type": "auth", "token": "ws-ctrl-test-token"}))
+            ready = json.loads(ws.receive_text())
+            assert ready["type"] == "ready"
+
+            ws.send_text(json.dumps({"type": "config", "resolution": "720p", "prompt": "cyberpunk"}))
+            cfg_ack = json.loads(ws.receive_text())
+            assert cfg_ack["type"] == "config_ack" and cfg_ack["ok"] is True
+
+            # Bad consent hash is refused without killing the stream
+            ws.send_text(json.dumps({"type": "switch_reference", "image_data_uri": ref_uri, "consent_sha256": "0" * 64}))
+            ctrl_err = json.loads(ws.receive_text())
+            assert ctrl_err["type"] == "control_error"
+
+            # Valid consent hash succeeds and updates reference live
+            ws.send_text(json.dumps({"type": "switch_reference", "image_data_uri": ref_uri, "consent_sha256": ref_sha, "prompt": "cyberpunk"}))
+            ref_ack = json.loads(ws.receive_text())
+            assert ref_ack["type"] == "reference_ack" and ref_ack["ok"] is True and ref_ack["sha256"] == ref_sha
+
+            # Binary frame continues working on the same socket
+            ws.send_bytes(frm_enc.tobytes())
+            out_bytes = ws.receive_bytes()
+            assert len(out_bytes) > 100

@@ -64,7 +64,10 @@ const CHECK_EVERY_MS = 2000, LABEL_EVERY_MS = 250;
 // a toast, full screen and Stop. The pure parts are in gallery.js.
 const gallery = new Gallery(), liveTimer = new LiveTimer(), toast = new Toast();
 // Virtual camera for Zoom/Meet/Teams/OBS: off until the user starts it; it only ever receives pictures from the branch that drew a photo.
-const vcam = new VcamSink({ onStop: (why) => { syncVcamButton(); setStatus(`Virtual camera off: ${why}.`); } });
+const vcam = new VcamSink({
+  onStop: (why) => { syncVcamButton(); setStatus(`Virtual camera off: ${why}.`); },
+  onStatus: (s) => renderVcamState(s),
+});
 // Engine: "local" (this PC draws the photo), "gpu" or "auto" (a rented GPU draws it while it answers; in "auto" the local render
 // takes over by itself when the pod stops answering). The pod address and token live in memory only, never in storage.
 const gpuOut = $("gpuOut");
@@ -574,10 +577,22 @@ function stepAngles(now, shown) {
 
 function setStatus(text) { $("status").textContent = text; }
 
+function renderVcamState(s) {
+  const el = $("vcamState");
+  if (!el) return;
+  if (!vcam.active || !s || s.state !== "running") { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false;
+  const n = Number(s.sent || 0);
+  if (s.app_connected === true) el.textContent = `● App connectée (${n})`;
+  else if (s.app_connected === false) el.textContent = "● En attente d'une app";
+  else el.textContent = `● Actif (${n})`;
+}
+
 function syncVcamButton() {
   const on = vcam.active;
   $("vcamBtn").setAttribute("aria-pressed", String(on));
   $("vcamBtn").textContent = on ? "🎥 Virtual camera: ON" : "🎥 Virtual camera (Zoom/Meet)";
+  if (!on) renderVcamState(null);
 }
 
 
@@ -1310,7 +1325,7 @@ function wireControls() {
     const pickName = backend === "mfcam" ? "realX (Media Foundation)" : "OBS Virtual Camera";
     setStatus(r.ok
       ? `Virtual camera on: pick "${pickName}" in Zoom, Meet, Teams or WhatsApp. It shows your picture only while a photo is drawn; otherwise it is black.`
-      : explainVcam(r.error));
+      : explainVcam(r.error, backend));
   });
   $("full").addEventListener("click", async () => {
     try {

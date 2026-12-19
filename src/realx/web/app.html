@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>realX • Studio Vidéo Temps Réel</title>
+<style>
+  :root {
+    --bg: #05070e;
+    --surface: rgba(15, 21, 38, 0.72);
+    --surface-solid: #0f1526;
+    --card: rgba(20, 28, 49, 0.82);
+    --border: rgba(148, 163, 184, 0.16);
+    --border-bright: rgba(56, 189, 248, 0.5);
+    --primary: #3b82f6;
+    --grad: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #06b6d4 100%);
+    --ok: #10b981;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --radius: 16px;
+    color-scheme: dark;
+    font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Animated US-SaaS Aurora Background */
+  .aurora {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    overflow: hidden;
+  }
+  .blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(110px);
+    opacity: 0.34;
+    animation: auroraFloat 16s ease-in-out infinite alternate;
+  }
+  .blob-1 { width: 520px; height: 520px; top: -140px; left: -100px; background: #2563eb; }
+  .blob-2 { width: 460px; height: 460px; bottom: -140px; right: -80px; background: #7c3aed; animation-delay: -6s; }
+  .blob-3 { width: 340px; height: 340px; top: 42%; left: 48%; background: #06b6d4; opacity: 0.18; animation-delay: -11s; }
+  .grid-overlay {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(circle at center, black 35%, transparent 88%);
+  }
+  @keyframes auroraFloat {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(45px, 32px) scale(1.12); }
+  }
+  @keyframes slideUpFade {
+    from { opacity: 0; transform: translateY(16px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pulseDot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.35); opacity: 0.65; }
+  }
+
+  .app-shell { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; }
+
+  /* Auth View */
+  #authView {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    max-width: 1120px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 40px 24px;
+    gap: 44px;
+    align-items: center;
+    animation: slideUpFade 0.5s ease-out;
+  }
+  @media (max-width: 900px) { #authView { grid-template-columns: 1fr; padding: 24px 16px; } }
+
+  .hero-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 14px; border-radius: 999px;
+    background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.35);
+    font-size: 12px; font-weight: 600; color: #93c5fd; margin-bottom: 18px;
+  }
+  .hero-dot { width: 8px; height: 8px; border-radius: 50%; background: #38bdf8; animation: pulseDot 2s infinite; }
+  .hero h1 { font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.12; margin: 0 0 16px; letter-spacing: -0.03em; }
+  .hero h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p { font-size: 15px; color: var(--muted); line-height: 1.65; margin: 0 0 24px; max-width: 520px; }
+  .feature-pills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .fpill {
+    background: var(--surface); backdrop-filter: blur(16px); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px; font-size: 12.5px; color: #cbd5e1;
+  }
+  .fpill strong { display: block; color: #fff; font-size: 13px; margin-bottom: 2px; }
+
+  .auth-card {
+    background: var(--card);
+    backdrop-filter: blur(22px);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 28px;
+    box-shadow: 0 30px 70px rgba(0, 0, 0, 0.6);
+  }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; background: rgba(5, 7, 14, 0.6); border-radius: 10px; padding: 4px; margin-bottom: 20px; border: 1px solid var(--border); }
+  .tab-btn {
+    border: 0; background: transparent; color: var(--muted); padding: 9px 12px;
+    border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; transition: all 0.2s;
+  }
+  .tab-btn[aria-selected="true"] { background: var(--grad); color: #fff; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35); }
+
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+  input[type="text"], input[type="email"], input[type="password"], input[type="url"], select {
+    width: 100%; background: rgba(6, 9, 18, 0.78); color: #fff;
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13.5px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  input:focus, select:focus { outline: none; border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: #fff;
+    border-radius: 10px; padding: 10px 16px; font-size: 13.5px; font-weight: 600;
+    cursor: pointer; transition: transform 0.15s, border-color 0.2s, box-shadow 0.2s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--border-bright); transform: translateY(-1px); }
+  .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--grad); border: 0; color: #fff;
+    box-shadow: 0 10px 26px rgba(37, 99, 235, 0.35);
+  }
+  .btn-primary:hover:not(:disabled) { box-shadow: 0 14px 32px rgba(56, 189, 248, 0.42); }
+  .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.48); color: #fecaca; }
+  .btn-full { width: 100%; }
+
+  .divider { display: flex; align-items: center; gap: 10px; margin: 16px 0; color: var(--muted); font-size: 12px; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+  .check-row {
+    display: flex; align-items: flex-start; gap: 9px; font-size: 12px; color: var(--muted);
+    background: rgba(6, 9, 18, 0.55); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; cursor: pointer;
+  }
+  .check-row input { margin-top: 2px; accent-color: #3b82f6; }
+  .alert { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; margin-bottom: 12px; border: 1px solid var(--border); background: var(--surface); }
+  .alert.err { border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); color: #fecaca; }
+  .alert.ok { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.12); color: #a7f3d0; }
+
+  /* Studio View */
+  #studioView {
+    max-width: 1320px; width: 100%; margin: 0 auto; padding: 16px 22px 48px;
+    animation: slideUpFade 0.4s ease-out;
+  }
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    background: var(--surface); backdrop-filter: blur(18px); border: 1px solid var(--border);
+    border-radius: 14px; padding: 10px 16px; margin-bottom: 18px;
+  }
+  .brand-lockup { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .brand-icon { width: 30px; height: 30px; border-radius: 9px; background: var(--grad); display: grid; place-items: center; font-size: 14px; }
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .credits-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px;
+    background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35);
+    color: #6ee7b7; font-size: 13px; font-weight: 700;
+  }
+  .studio-grid { display: grid; grid-template-columns: 1.35fr 0.9fr; gap: 18px; align-items: start; }
+  @media (max-width: 980px) { .studio-grid { grid-template-columns: 1fr; } }
+
+  .stage-card {
+    background: #03050a; border: 1px solid var(--border); border-radius: 18px; overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+  }
+  #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: radial-gradient(circle at center, #0e162c, #03050a 78%); overflow: hidden; }
+  #stage.portrait { aspect-ratio: 9 / 16; max-height: 70vh; margin: 0 auto; width: auto; }
+  #stage.mirror #localCam, #stage.mirror #stabilizedOut, #stage.mirror #remoteImg { transform: scaleX(-1); }
+  #localCam, #remoteImg, #stabilizedOut { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .live-pill {
+    position: absolute; left: 14px; top: 14px; z-index: 4;
+    padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+    background: rgba(239, 68, 68, 0.9); color: #fff;
+  }
+  .disclosure-badge {
+    position: absolute; left: 14px; bottom: 14px; z-index: 4;
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: rgba(6, 9, 18, 0.85); border: 1px solid rgba(255,255,255,0.16); color: #e2e8f0;
+  }
+  .stage-bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 12px 14px; background: var(--surface-solid); border-top: 1px solid var(--border);
+  }
+  .stage-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn-sm { padding: 7px 11px; font-size: 12.5px; border-radius: 8px; }
+  .btn-sm[aria-pressed="true"] { border-color: var(--ok); background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
+
+  .deck { display: flex; flex-direction: column; gap: 14px; }
+  .panel {
+    background: var(--card); backdrop-filter: blur(18px); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px;
+  }
+  .panel h2 { margin: 0 0 10px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3); }
+  .tag.ok { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+
+  .tier-list { display: grid; gap: 8px; margin-bottom: 10px; }
+  .tier-btn {
+    text-align: left; width: 100%; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--border); background: rgba(6, 9, 18, 0.55); color: var(--text); cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; transition: all 0.15s;
+  }
+  .tier-btn[aria-pressed="true"] { border-color: #38bdf8; background: rgba(59, 130, 246, 0.16); }
+  .tier-btn small { display: block; color: var(--muted); font-size: 11.5px; }
+
+  .mode-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .mode-pill {
+    padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--border); background: rgba(6, 9, 18, 0.6); color: var(--muted);
+  }
+  .mode-pill[aria-pressed="true"] { border-color: #38bdf8; color: #fff; background: rgba(59, 130, 246, 0.22); }
+
+  .avatar-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  #avatarPreview { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; border: 1px solid var(--border); }
+
+  /* Billing Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 40;
+    background: rgba(3, 5, 10, 0.78); backdrop-filter: blur(10px);
+    display: grid; place-items: center; padding: 20px;
+  }
+  .modal {
+    width: 100%; max-width: 620px; background: var(--surface-solid);
+    border: 1px solid var(--border-bright); border-radius: 20px; padding: 24px;
+    box-shadow: 0 34px 90px rgba(0, 0, 0, 0.8);
+    animation: slideUpFade 0.25s ease-out;
+  }
+  .pack-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
+  @media (max-width: 640px) { .pack-grid { grid-template-columns: 1fr; } }
+  .pack-card {
+    text-align: left; padding: 14px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--border); background: rgba(20, 28, 49, 0.7); color: var(--text);
+  }
+  .pack-card[aria-pressed="true"] { border-color: #38bdf8; background: rgba(37, 99, 235, 0.22); }
+  .pack-price { font-size: 20px; font-weight: 800; color: #6ee7b7; margin: 6px 0 2px; }
+  .rail-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="aurora">
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+  <div class="blob blob-3"></div>
+</div>
+<div class="grid-overlay"></div>
+
+<div class="app-shell">
+  <!-- AUTH VIEW -->
+  <section id="authView">
+    <div class="hero">
+      <div class="hero-badge"><span class="hero-dot"></span> Studio Vidéo Temps Réel • Zéro OBS</div>
+      <h1>Changez d'apparence en <span>direct HD</span> sur WhatsApp, Zoom et Meet.</h1>
+      <p>Une seule application prête à l'emploi : caméra virtuelle native Windows, moteur cloud hybride unifié, stabilisation GPU temps réel et consentement vérifié.</p>
+      <div class="feature-pills">
+        <div class="fpill"><strong>Caméra Native Directe</strong>Détectée automatiquement sans OBS</div>
+        <div class="fpill"><strong>Paiement Unifié</strong>1 portefeuille pour GPU + Vidu</div>
+        <div class="fpill"><strong>Mode Portrait 9:16 & 16:9</strong>Adapté à WhatsApp et aux appels</div>
+        <div class="fpill"><strong>Sécurité & Consentement</strong>Empreinte SHA-256 + filigrane</div>
+      </div>
+    </div>
+
+    <div class="auth-card">
+      <div class="tabs">
+        <button id="tabLogin" class="tab-btn" type="button" aria-selected="true">Connexion</button>
+        <button id="tabSignup" class="tab-btn" type="button" aria-selected="false">Créer un compte</button>
+      </div>
+      <div id="authAlert" class="alert err" hidden></div>
+
+      <form id="authForm">
+        <label id="nameField" class="field" hidden>Nom complet
+          <input id="authName" type="text" placeholder="Votre prénom ou pseudo">
+        </label>
+        <label class="field">Email
+          <input id="authEmail" type="email" required placeholder="vous@exemple.com">
+        </label>
+        <label class="field">Mot de passe (6+ caractères)
+          <input id="authPassword" type="password" required minlength="6" placeholder="••••••••">
+        </label>
+        <label id="termsRow" class="check-row">
+          <input id="authTerms" type="checkbox">
+          <span>J'accepte les conditions d'utilisation responsable : aucun usage frauduleux ni usurpation d'identité.</span>
+        </label>
+        <button id="authSubmitBtn" class="btn btn-primary btn-full" type="submit">Se connecter</button>
+      </form>
+
+      <div class="divider">ou</div>
+      <button id="googleAuthBtn" class="btn btn-full" type="button">G Continuer avec Google</button>
+
+      <details style="margin-top:14px;">
+        <summary class="muted" style="cursor:pointer;">Serveur central (avancé)</summary>
+        <label class="field" style="margin-top:8px;">URL Backend Central
+          <input id="centralUrl" type="url" value="http://127.0.0.1:8780">
+        </label>
+      </details>
+    </div>
+  </section>
+
+  <!-- STUDIO VIEW -->
+  <section id="studioView" hidden>
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-icon">R</div>
+        <span>realX Studio</span>
+      </div>
+      <div class="top-actions">
+        <span class="credits-pill">⚡ <span id="walletCredits">0</span> crédits</span>
+        <button id="topupBtn" class="btn btn-sm btn-primary" type="button">+ Recharger</button>
+        <span id="userEmailPill" class="muted"></span>
+        <button id="logoutBtn" class="btn btn-sm" type="button">Déconnexion</button>
+      </div>
+    </header>
+
+    <div class="studio-grid">
+      <div class="stage-card">
+        <div id="stage">
+          <video id="localCam" autoplay playsinline muted aria-label="Webcam locale"></video>
+          <img id="remoteImg" alt="Flux Cloud en direct" hidden>
+          <canvas id="stabilizedOut" aria-label="Sortie stabilisée GPU" hidden></canvas>
+          <div id="livePill" class="live-pill" hidden>EN DIRECT</div>
+          <div id="disclosureBadge" class="disclosure-badge" hidden>Avatar virtuel realX</div>
+        </div>
+        <div class="stage-bar">
+          <div class="stage-tools">
+            <button id="vcamBtn" class="btn btn-sm" type="button" aria-pressed="false">🎥 Caméra Virtuelle</button>
+            <select id="vcamBackend" class="btn btn-sm" aria-label="Pilote caméra virtuelle">
+              <option value="mfcam" selected>realX Native (WhatsApp / Zoom / Chrome)</option>
+              <option value="pyvirtualcam">OBS Virtual Camera</option>
+            </select>
+            <button id="orientBtn" class="btn btn-sm" type="button" aria-pressed="false">16:9 Paysage</button>
+            <button id="stabilizeBtn" class="btn btn-sm" type="button" aria-pressed="true">✨ Stabilisation GPU</button>
+            <button id="mirrorBtn" class="btn btn-sm" type="button" aria-pressed="true">🪞 Miroir</button>
+          </div>
+          <span id="vcamDiagPill" class="tag">Vérification caméra...</span>
+        </div>
+      </div>
+
+      <div class="deck">
+        <div class="panel">
+          <h2>1. Visage de référence <span class="tag">Consentement</span></h2>
+          <div class="avatar-row">
+            <img id="avatarPreview" alt="Avatar" hidden>
+            <button id="pickPhotoBtn" class="btn btn-sm" type="button">Choisir une photo</button>
+            <input id="photoInput" type="file" accept="image/*" hidden>
+            <span id="photoLabel" class="muted">Aucune photo</span>
+          </div>
+          <label class="check-row" style="margin-bottom:0;">
+            <input id="photoConsentCheck" type="checkbox">
+            <span>Je confirme avoir l'autorisation pour cette photo.</span>
+          </label>
+        </div>
+
+        <div class="panel">
+          <h2>2. Moteur & Mode créatif <span class="tag ok" id="tierTag">Standard HD</span></h2>
+          <div class="tier-list">
+            <button class="tier-btn" data-tier="local_free" type="button" aria-pressed="false">
+              <span><strong>Local (Gratuit)</strong><small>Sur votre PC • Hors ligne</small></span>
+              <span class="tag ok">0 cr/min</span>
+            </button>
+            <button class="tier-btn" data-tier="standard_gpu" type="button" aria-pressed="true">
+              <span><strong>Standard HD (Cloud GPU)</strong><small>RTX 4090 • Fluide 720p/1080p</small></span>
+              <span class="tag">10 cr/min</span>
+            </button>
+            <button class="tier-btn" data-tier="fusion_vidu" type="button" aria-pressed="false">
+              <span><strong>Pro Fusion (Vidu + GPU)</strong><small>Photoréalisme temps réel + Stabilisation</small></span>
+              <span class="tag">60 cr/min</span>
+            </button>
+          </div>
+          <div class="mode-pills">
+            <button class="mode-pill" data-mode="character" type="button" aria-pressed="true">Character</button>
+            <button class="mode-pill" data-mode="tryon" type="button" aria-pressed="false">Try-On</button>
+            <button class="mode-pill" data-mode="local" type="button" aria-pressed="false">Edit</button>
+            <button class="mode-pill" data-mode="style" type="button" aria-pressed="false">Style</button>
+            <button class="mode-pill" data-mode="background" type="button" aria-pressed="false">Fond</button>
+          </div>
+          <input id="promptInput" type="text" maxlength="300" placeholder="Optionnel : tenue, style ou arrière-plan">
+        </div>
+
+        <div class="panel">
+          <div style="display:flex; gap:10px;">
+            <button id="launchCallBtn" class="btn btn-primary btn-full" type="button">🚀 Lancer l'appel vidéo</button>
+            <button id="stopCallBtn" class="btn btn-danger" type="button" hidden>Arrêter</button>
+          </div>
+          <p id="studioStatus" class="muted" style="margin:10px 0 0;">Prêt. Sélectionnez votre photo puis lancez l'appel.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BILLING MODAL -->
+  <div id="billingModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 style="margin:0;">Recharger vos crédits unifiés</h2>
+        <button id="closeBillingBtn" class="btn btn-sm" type="button">✕</button>
+      </div>
+      <p class="muted" style="margin:6px 0 0;">Un seul paiement couvre automatiquement le Cloud GPU et l'API Vidu Realtime.</p>
+
+      <div id="packGrid" class="pack-grid">
+        <button class="pack-card" data-pack="starter_30m" type="button" aria-pressed="false">
+          <span class="tag">Idéal test</span>
+          <div class="pack-price">4,99 $</div>
+          <strong>Standard 30 min</strong>
+          <div class="muted">300 crédits • ~3 000 FCFA</div>
+        </button>
+        <button class="pack-card" data-pack="fusion_30m" type="button" aria-pressed="true">
+          <span class="tag ok">Populaire</span>
+          <div class="pack-price">17,99 $</div>
+          <strong>Pro Fusion 30 min</strong>
+          <div class="muted">1 800 crédits • ~11 000 FCFA</div>
+        </button>
+        <button class="pack-card" data-pack="creator_2h" type="button" aria-pressed="false">
+          <span class="tag">Meilleur prix</span>
+          <div class="pack-price">59,99 $</div>
+          <strong>Creator 2h</strong>
+          <div class="muted">7 200 crédits • ~36 000 FCFA</div>
+        </button>
+      </div>
+
+      <div class="rail-row">
+        <button class="btn rail-btn" data-rail="stripe" type="button" aria-pressed="true">💳 Carte / Apple Pay (Stripe)</button>
+        <button class="btn rail-btn" data-rail="mobile_money" type="button" aria-pressed="false">📱 Mobile Money (Wave / OM / MoMo)</button>
+      </div>
+
+      <div id="billingMsg" class="alert" hidden></div>
+      <button id="confirmPayBtn" class="btn btn-primary btn-full" type="button">Payer et activer immédiatement</button>
+    </div>
+  </div>
+</div>
+
+<script src="/app.bundle.js"></script>
+</body>
+</html>

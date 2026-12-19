@@ -18,7 +18,7 @@
 
 const INFRARED = /\b(ir|infrared|windows hello)\b/i;
 // names of cameras that are software, not hardware. Matched on whole words so "Iris" or "Mirror cam" are not caught.
-const VIRTUAL = /\b(virtual|softcam|obs|unity capture|manycam|xsplit|snap camera|droidcam|epoccam|iriun|ndi|streamlabs|camo|call me)\b/i;
+const VIRTUAL = /\b(virtual|softcam|obs|unity capture|manycam|xsplit|snap camera|droidcam|epoccam|iriun|ndi|streamlabs|camo|call me|realx|facevo|splitcam|formatboy|formatboycam)\b/i;
 
 export const isInfraredLabel = (label) => typeof label === "string" && INFRARED.test(label);
 export const isVirtualLabel = (label) => typeof label === "string" && VIRTUAL.test(label);

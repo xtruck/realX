@@ -26,3 +26,16 @@ await build({
   logLevel: "info",
 });
 copyFileSync("src/cloud/cloud.html", "../src/realx/web/cloud.html");
+
+// Consumer SaaS Studio bundle (/app)
+await build({
+  entryPoints: ["src/app/app.js"],
+  bundle: true,
+  minify: true,
+  format: "iife",
+  target: ["chrome110", "firefox110", "safari16"],
+  legalComments: "none",
+  outfile: "../src/realx/web/app.bundle.js",
+  logLevel: "info",
+});
+copyFileSync("src/app/app.html", "../src/realx/web/app.html");

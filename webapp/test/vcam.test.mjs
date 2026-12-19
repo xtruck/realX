@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { STALE_MS, VCAM_WIDTH, VcamSink } from "../src/facemesh/vcam.js";
+import { STALE_MS, VCAM_WIDTH, VcamSink, explainVcam, packRawRgbaFrame } from "../src/facemesh/vcam.js";
 
 // --- stand-ins: a server, a clock, canvases ---------------------------------------------------------------------------------
 
@@ -248,4 +248,46 @@ test("start forwards whitelisted mfcam/pyvirtualcam backend and ignores unlisted
   await sink.start({ backend: "softcam" });
   assert.equal("backend" in sent[1], false, "unlisted backend is omitted");
   assert.match(cloudHtml, /<select id="vcamBackend"/);
+});
+
+test("explainVcam provides mfcam-specific instructions and binary wsFactory sends RXRF packets with backpressure", async () => {
+  assert.match(explainVcam("device_unavailable", "mfcam"), /regsvr32/i);
+  assert.match(explainVcam("backend_missing", "mfcam"), /Windows 11/i);
+
+  const wsSent = [];
+  const fakeWs = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send: (pkt) => wsSent.push(pkt),
+    close: () => { fakeWs.readyState = 3; },
+  };
+  const sink = new VcamSink({
+    fetchFn: async () => ({ status: 200, ok: true, json: async () => ({ state: "running" }) }),
+    wsFactory: () => fakeWs,
+    makeCanvas: () => ({
+      width: 0, height: 0,
+      getContext: () => ({
+        drawImage: () => {},
+        getImageData: (_x, _y, w, h) => ({ data: new Uint8Array(w * h * 4).fill(77) }),
+      }),
+    }),
+    now: () => 1000,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  await sink.start({ backend: "mfcam" });
+  assert.equal(sink.push(video, overlay), true);
+  assert.equal(wsSent.length, 1);
+  const pkt = wsSent[0];
+  assert.equal(String.fromCharCode(pkt[0], pkt[1], pkt[2], pkt[3]), "RXRF");
+  assert.equal(pkt.byteLength, 12 + 1280 * 720 * 4);
+
+  // Backpressure drops frame instead of queueing
+  fakeWs.bufferedAmount = 100 * 1024 * 1024;
+  sink.sentAt = 0;
+  assert.equal(sink.push(video, overlay), false);
+  assert.equal(wsSent.length, 1);
+
+  const raw = packRawRgbaFrame(4, 2, 9, new Uint8Array(4 * 2 * 4));
+  assert.equal(raw.byteLength, 12 + 32);
 });
