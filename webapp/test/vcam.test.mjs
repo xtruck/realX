@@ -232,3 +232,20 @@ test("ending a photo or stopping the session closes the virtual camera path as w
   assert.match(page, /async function stopSession|function stopSession|stopped = true/);
   assert.ok(page.includes("vcam.stop()"), "the page stops the virtual camera when the session stops");
 });
+
+test("start forwards whitelisted mfcam/pyvirtualcam backend and ignores unlisted backends", async () => {
+  const sent = [];
+  const sink = new VcamSink({
+    fetchFn: async (_url, init) => {
+      sent.push(JSON.parse(init.body));
+      return { status: 200, json: async () => ({ state: "running" }) };
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  await sink.start({ backend: "mfcam" });
+  assert.equal(sent[0].backend, "mfcam");
+  await sink.start({ backend: "softcam" });
+  assert.equal("backend" in sent[1], false, "unlisted backend is omitted");
+  assert.match(cloudHtml, /<select id="vcamBackend"/);
+});

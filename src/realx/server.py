@@ -184,17 +184,20 @@ class Engine:
 
     def vcam_start(self, settings: dict) -> dict:
         """Open the virtual camera. A driver that cannot open is reported in the returned status, not raised."""
-        unknown = set(settings) - {"width", "height", "fps"}
+        unknown = set(settings) - {"width", "height", "fps", "backend"}
         if unknown:
             raise ValueError("unknown setting: " + ", ".join(sorted(map(str, unknown)))[:80])
         width, height = settings.get("width", 1280), settings.get("height", 720)
         fps = settings.get("fps", 30)
+        backend = settings.get("backend", "pyvirtualcam")
+        if not isinstance(backend, str) or backend not in ("pyvirtualcam", "mfcam"):
+            raise ValueError("backend must be 'pyvirtualcam' or 'mfcam'")
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (width, height, fps)):
             raise ValueError("width, height and fps must be numbers")
         if width != int(width) or height != int(height):
             raise ValueError("width and height must be whole numbers")
-        # Only the driver named here can be opened from a request: a request never names a DLL or a path.
-        config = VirtualCameraConfig(enabled=True, backend="pyvirtualcam", width=int(width), height=int(height), fps=float(fps))
+        # Only the fixed built-in backends above can be opened from a request: a request never names a DLL or a path.
+        config = VirtualCameraConfig(enabled=True, backend=backend, width=int(width), height=int(height), fps=float(fps))
         cam = VirtualCamera(config, backend_factory=self.vcam_backend_factory)
         with self._vcam_lock:
             old, self._vcam = self._vcam, None

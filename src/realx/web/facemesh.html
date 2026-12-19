@@ -649,7 +649,11 @@
         <button id="full" type="button">Plein écran</button>
         <button id="mirror" type="button" aria-pressed="true">Miroir</button>
         <button id="stop" type="button">Arrêter</button>
-<button id="vcamBtn" type="button" aria-pressed="false" title="Envoyer cette image vers la caméra virtuelle pour Zoom, Meet, Teams ou OBS (nécessite OBS Studio et pyvirtualcam).">🎥 Caméra virtuelle (Zoom/Meet)</button>
+<button id="vcamBtn" type="button" aria-pressed="false" title="Envoyer cette image vers la caméra virtuelle pour Zoom, Meet, Teams, WhatsApp ou OBS.">🎥 Caméra virtuelle (Zoom/Meet)</button>
+        <select id="vcamBackend" aria-label="Pilote caméra virtuelle">
+          <option value="pyvirtualcam" selected>OBS Virtual Camera (Zoom/Meet/Web)</option>
+          <option value="mfcam">Windows Media Foundation (WhatsApp Store)</option>
+        </select>
       </div>
       <input id="photoFile" type="file" accept="image/*" hidden>
       

@@ -110,8 +110,9 @@ async function toggleVcam() {
     setStatus("Caméra virtuelle arrêtée.");
     return;
   }
+  const backend = ($("vcamBackend") && $("vcamBackend").value) || "pyvirtualcam";
   $("vcamBtn").disabled = true;
-  const r = await vcam.start().catch(() => ({ ok: false, error: "unreachable" }));
+  const r = await vcam.start({ backend }).catch(() => ({ ok: false, error: "unreachable" }));
   $("vcamBtn").disabled = false;
   syncVcamButton();
   if (!r.ok) { setStatus(explainVcam(r.error), "err"); return; }
@@ -119,7 +120,8 @@ async function toggleVcam() {
     const el = outputElement();
     if (el) vcam.pushSource(el);
   }, 1000 / 24);
-  setStatus("Caméra virtuelle active : sélectionnez \"OBS Virtual Camera\" dans Zoom, Meet, Teams ou WhatsApp. L'image GPU est envoyée uniquement pendant le direct.", "ok");
+  const pickName = backend === "mfcam" ? "realX (Media Foundation)" : "OBS Virtual Camera";
+  setStatus(`Caméra virtuelle active : sélectionnez "${pickName}" dans Zoom, Meet, Teams ou WhatsApp. L'image GPU est envoyée uniquement pendant le direct.`, "ok");
 }
 
 function renderHealth(h) {

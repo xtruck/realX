@@ -112,7 +112,11 @@
       <button id="pipBtn" class="nav-btn" type="button" aria-pressed="true">📷 Vignette Cam</button>
       <button id="mirrorBtn" class="nav-btn" type="button" aria-pressed="false">🪞 Miroir</button>
       <button id="stageOnlyBtn" class="nav-btn" type="button" aria-pressed="false">📡 Scène OBS propre</button>
-      <button id="vcamBtn" class="nav-btn" type="button" aria-pressed="false" title="Envoyer l'image GPU vers la caméra virtuelle pour Zoom, Meet, Teams, WhatsApp ou OBS (nécessite OBS Studio et pyvirtualcam).">🎥 Caméra virtuelle (Zoom/Meet)</button>
+      <button id="vcamBtn" class="nav-btn" type="button" aria-pressed="false" title="Envoyer l'image GPU vers la caméra virtuelle pour Zoom, Meet, Teams, WhatsApp ou OBS.">🎥 Caméra virtuelle (Zoom/Meet)</button>
+      <select id="vcamBackend" class="nav-btn" aria-label="Pilote caméra virtuelle" style="width:auto;">
+        <option value="pyvirtualcam" selected>OBS (Web/Zoom)</option>
+        <option value="mfcam">Media Foundation (WhatsApp Store)</option>
+      </select>
     </nav>
   </header>
 

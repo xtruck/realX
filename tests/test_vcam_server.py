@@ -137,11 +137,26 @@ def test_bad_settings_are_refused(rig, settings):
     assert driver.opened is None
 
 
-def test_a_request_cannot_name_a_driver_or_a_library_path(rig):
+def test_a_request_cannot_name_an_unlisted_driver_or_a_library_path(rig):
     srv, driver = rig
-    for payload in ({"backend": "softcam"}, {"softcam_dll": "C:\\evil.dll"}, {"backend": "pyvirtualcam"}):
+    for payload in ({"backend": "softcam"}, {"softcam_dll": "C:\\evil.dll"}, {"backend": "C:\\evil.dll"}, {"backend": 123}):
         assert post_json(srv, "/api/vcam/start", payload)[0] == 400, payload
     assert driver.opened is None
+
+
+def test_start_allows_whitelisted_pyvirtualcam_and_mfcam_backends(rig):
+    srv, _ = rig
+    seen_backends: list[str] = []
+
+    def factory(cfg):
+        seen_backends.append(cfg.backend)
+        return FakeDriver()
+
+    srv.engine.vcam_backend_factory = factory
+    for b in ("pyvirtualcam", "mfcam"):
+        st, body = post_json(srv, "/api/vcam/start", {"width": 1280, "height": 720, "fps": 30, "backend": b})
+        assert st == 200 and json.loads(body)["state"] == "running"
+    assert seen_backends == ["pyvirtualcam", "mfcam"]
 
 
 def test_hostile_pictures_are_refused_before_decoding(rig):

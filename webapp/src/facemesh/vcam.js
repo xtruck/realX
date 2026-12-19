@@ -55,8 +55,10 @@ export class VcamSink {
   }
 
   // Opens the virtual camera. Resolves { ok, error }: the error is a short fixed code from the server, never a path or a picture.
-  async start() {
-    const { status, data } = await this._post("/api/vcam/start", { width: VCAM_WIDTH, height: VCAM_HEIGHT, fps: this.fps });
+  async start({ backend } = {}) {
+    const payload = { width: VCAM_WIDTH, height: VCAM_HEIGHT, fps: this.fps };
+    if (backend === "pyvirtualcam" || backend === "mfcam") payload.backend = backend;
+    const { status, data } = await this._post("/api/vcam/start", payload);
     if (status !== 200 || data.state !== "running") {
       this.active = false;
       return { ok: false, error: data.error || (status === 200 ? data.state : `http ${status}`) || "unavailable" };

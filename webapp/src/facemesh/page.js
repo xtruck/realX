@@ -1302,12 +1302,14 @@ function wireControls() {
   $("stop").addEventListener("click", stopSession);
   $("vcamBtn").addEventListener("click", async () => {
     if (vcam.active) { await vcam.stop(); syncVcamButton(); setStatus("Virtual camera stopped."); return; }
+    const backend = ($("vcamBackend") && $("vcamBackend").value) || "pyvirtualcam";
     $("vcamBtn").disabled = true;
-    const r = await vcam.start().catch(() => ({ ok: false, error: "unreachable" }));
+    const r = await vcam.start({ backend }).catch(() => ({ ok: false, error: "unreachable" }));
     $("vcamBtn").disabled = false;
     syncVcamButton();
+    const pickName = backend === "mfcam" ? "realX (Media Foundation)" : "OBS Virtual Camera";
     setStatus(r.ok
-      ? "Virtual camera on: pick \"OBS Virtual Camera\" in Zoom, Meet or Teams. It shows your picture only while a photo is drawn; otherwise it is black."
+      ? `Virtual camera on: pick "${pickName}" in Zoom, Meet, Teams or WhatsApp. It shows your picture only while a photo is drawn; otherwise it is black.`
       : explainVcam(r.error));
   });
   $("full").addEventListener("click", async () => {
